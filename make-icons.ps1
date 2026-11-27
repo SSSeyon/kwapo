@@ -56,9 +56,9 @@ DrawMark $g 110 175 280
 $f1=New-Object System.Drawing.Font('Segoe UI',118,[System.Drawing.FontStyle]::Bold,[System.Drawing.GraphicsUnit]::Pixel)
 $teal=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0x2d,0xd4,0xbf))
 $fmt=[System.Drawing.StringFormat]::GenericTypographic
-$g.DrawString('kwa',$f1,[System.Drawing.Brushes]::White,450,170,$fmt)
-$wA=$g.MeasureString('kwa',$f1,2000,$fmt).Width
-$g.DrawString('po',$f1,$teal,450+$wA,170,$fmt)
+$g.DrawString('kw'+[char]0xE1,$f1,[System.Drawing.Brushes]::White,450,170,$fmt)
+$wA=$g.MeasureString('kw'+[char]0xE1,$f1,2000,$fmt).Width
+$g.DrawString('p'+[char]0xF3,$f1,$teal,450+$wA,170,$fmt)
 $f2=New-Object System.Drawing.Font('Segoe UI',28,[System.Drawing.FontStyle]::Regular,[System.Drawing.GraphicsUnit]::Pixel)
 $g.DrawString('T R A C K .   P L A N .   G R O W .',$f2,(New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0x94,0xa3,0xb8))),456,330,$fmt)
 $f3=New-Object System.Drawing.Font('Segoe UI',32,[System.Drawing.FontStyle]::Regular,[System.Drawing.GraphicsUnit]::Pixel)
