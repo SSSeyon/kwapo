@@ -1643,7 +1643,7 @@ async function _bootSync(){
 
 // Wipe every per-account data cache on this device (sign-out, or replacing
 // this device's local data with an account's). UI prefs survive.
-const _KEEP_ON_WIPE=new Set(['sw3_vault_incq','sw3_theme','sw3_fab_pos','sw3_dash_order','sw3_hidden_cards','sw3_last_page','sw3_dash_currency',LOCAL_MODE_LS]);
+const _KEEP_ON_WIPE=new Set(['sw3_vault_incq','sw3_theme','sw3_fab_pos','sw3_dash_order','sw3_hidden_cards','sw3_last_page','sw3_dash_currency','sw3_deb_open',LOCAL_MODE_LS]);
 function _wipeDataCaches(){
   try{
     cKeys('sw3_').forEach(k=>{if(!_KEEP_ON_WIPE.has(k))cDel(k);});
@@ -7304,17 +7304,28 @@ function _debGroupHTML(g,cur,m,y){
   const active=live.filter(({d})=>(d.paid||0)<(d.amount||0));
   const owed=live.reduce((s,{d})=>s+(d.ngnBalance||0),0);
   const first=g.items[0].d;
-  return `<div class="dc" style="padding-bottom:10px">
-    <div class="dc-top" style="align-items:center">
-      <div><div class="dc-name">${esc(g.name)}</div>
-        <div class="dc-sub">${g.items.length} debts · ${active.length} active</div></div>
+  // Collapsed by default: the header shows the totals; tap it to see each debt.
+  const open=_debOpen().includes(g.name);
+  return `<div class="dc" style="padding-bottom:${open?10:12}px">
+    <div class="dc-top" style="align-items:center;cursor:pointer" role="button" tabindex="0" aria-expanded="${open}" data-deb="${esc(g.name)}" onclick="toggleDebGroup(this.dataset.deb)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleDebGroup(this.dataset.deb)}">
+      <div style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;color:var(--text3);font-size:0.75rem;transition:transform 0.15s;transform:rotate(${open?90:0}deg)">▶</span>
+        <div><div class="dc-name">${esc(g.name)}</div>
+        <div class="dc-sub">${g.items.length} debts · ${active.length} active</div></div></div>
       <div class="badge ${owed>0?'br':'bg'}">${owed>0?fmtCur(owed,cur,m,y)+' due':'All settled'}</div>
     </div>
-    <div style="margin-top:8px;border-left:2px solid var(--border);padding-left:9px">
+    ${open?`<div style="margin-top:8px;border-left:2px solid var(--border);padding-left:9px">
       ${g.items.map(({d,idx})=>_debCardHTML(d,idx,cur,m,y,true)).join('')}
     </div>
-    <button class="btn btn-g btn-sm" style="margin-top:9px" onclick="event.stopPropagation();openAddDebt('${first.id||g.items[0].idx}')">+ Add another debt for ${esc(g.name)}</button>
+    <button class="btn btn-g btn-sm" style="margin-top:9px" onclick="event.stopPropagation();openAddDebt('${first.id||g.items[0].idx}')">+ Add another debt for ${esc(g.name)}</button>`:''}
   </div>`;
+}
+// Which debtor groups are expanded (this device only).
+function _debOpen(){try{const v=JSON.parse(localStorage.getItem('sw3_deb_open')||'[]');return Array.isArray(v)?v:[];}catch{return [];}}
+function toggleDebGroup(name){
+  const o=_debOpen(),i=o.indexOf(name);
+  if(i<0)o.push(name);else o.splice(i,1);
+  try{localStorage.setItem('sw3_deb_open',JSON.stringify(o));}catch{}
+  renderDebtors();
 }
 function _debCardHTML(d,idx,cur,m,y,inGroup){
   const expectRepay=d.expectRepayment!==false;
@@ -9709,7 +9720,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.10.1</div><div style="color:var(--text3);margin-top:4px">v4.10.1: The logo now shows kwapo with its tone marks.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.10.2</div><div style="color:var(--text3);margin-top:4px">v4.10.2: Debtors with several debts now fold under their name: tap the name to show or hide each debt.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, exchange rates, balance audit</span></summary>
@@ -10640,7 +10651,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.10.1';
+const APP_VERSION='v4.10.2';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});
