@@ -300,7 +300,7 @@ const CAT_ICONS = {
   'Education':          '📚',
   'Internet services':  '📡',
   'Recreation':         '🎬',
-  'Personal care':      '💊',
+  'Personal care':      '🧴',
   'Gifts and donations':'🎁',
   'Loans':              '🤝',
   'Others':             '📦',
@@ -317,7 +317,47 @@ function catIcoTxt(c,fb){const v=CAT_ICONS[c];return _isImgIcon(v)?(fb||''):(v||
 function _itemKey(cat,item){return cat+'›'+item;}
 function getItemIcons(){return cGet('sw3_item_icons')||{};}
 function itemIcon(cat,item){return getItemIcons()[_itemKey(cat,item)]||'';}
-function itemIco(cat,item){const v=itemIcon(cat,item);return v?iconHtml(v)+' ':'';}
+// Shown in front of an item: its own image, else (when its name doesn't
+// already start with an emoji) a fitting emoji from _guessIcon. Display only.
+function itemIco(cat,item){
+  const v=itemIcon(cat,item);if(v)return iconHtml(v)+' ';
+  const g=_firstEmoji(item)?'':_guessIcon(item);
+  return g?esc(g)+' ':'';
+}
+// Icons for the built-in items (old and new names) and for common words in
+// names people type, so a new category or item isn't left with a blank box.
+const ITEM_ICONS={
+  'fuel':'⛽','taxi / ride-hailing':'🚕','taxi':'🚕','public transport':'🚌','car service':'🔧','car wash':'🧽',
+  'vehicle papers':'📄','vehicle papers renewal':'📄','power':'⚡','water':'🚰','cooking gas':'🔥','gas':'🔥',
+  'rent':'🏠','service charge':'🏢','laundry':'🧺','home repairs':'🛠️','cleaning':'🧹','cleaner':'🧹',
+  'eat out':'🍽️','lunch':'🥪','supermarket':'🛒','market':'🥬','school fees':'🏫','tuition':'🎓','books':'📚',
+  'kids (other)':'🧒','internet':'🌐','airtime / data':'📱','airtime':'📱','outing':'🎉','tv subscription':'📺','dstv':'📺',
+  'personal care':'🧴','medications':'💊','gifts':'🎁','donations':'🤲','cash withdrawal':'🏧','others':'📦',
+  'flights':'✈️','hotel':'🏨',
+};
+const ICON_WORDS=[
+  [/\b(pets?|dogs?|cats?|vets?)\b/,'🐾'],[/\b(church|tithes?|offering|mosque|zakat)\b/,'⛪'],
+  [/\b(hair|salon|barber)/,'💇'],[/\b(gym|fitness|sport|football)/,'🏋️'],[/\b(baby|nanny|diapers?)\b/,'🍼'],
+  [/\b(kids?|children|child)\b/,'🧒'],[/\b(school|education)/,'🏫'],[/\b(health|hospital|doctor|clinic|medical)/,'🏥'],
+  [/\b(pharmacy|drugs?|medicine|medications?)\b/,'💊'],[/\b(insurance)\b/,'🛡️'],[/\b(phones?|airtime|data)\b/,'📱'],
+  [/\b(clothes|clothing|fashion|shoes|tailor)\b/,'👕'],[/\b(travel|flights?|trips?|holiday|vacation)\b/,'✈️'],[/\b(hotel)/,'🏨'],
+  [/\b(savings?)\b/,'💰'],[/\b(tax|taxes|levy)\b/,'🧾'],[/\b(subscriptions?|netflix|showmax|dstv|gotv|tv)\b/,'📺'],
+  [/\b(music|spotify)\b/,'🎵'],[/\b(coffee)\b/,'☕'],[/\b(drinks?|bar)\b/,'🍺'],[/\b(transport|taxi|uber|bolt|ride)/,'🚕'],
+  [/\b(bus|train)\b/,'🚌'],[/\b(fuel|petrol|diesel)\b/,'⛽'],[/\b(car|vehicle|mechanic)\b/,'🚗'],[/\b(rent|house|home)\b/,'🏠'],
+  [/\b(electricity|power|light|nepa|generator)\b/,'⚡'],[/\b(water)\b/,'🚰'],[/\b(gas)\b/,'🔥'],[/\b(internet|wifi|broadband)\b/,'🌐'],
+  [/\b(food|lunch|dinner|breakfast|restaurant|eat)/,'🍽️'],[/\b(groceries|grocery|market|supermarket|foodstuff)/,'🛒'],
+  [/\b(gifts?|presents?)\b/,'🎁'],[/\b(charity|donations?)\b/,'🤲'],[/\b(family|mum|mom|dad|parents?)\b/,'👪'],
+  [/\b(wedding|birthday|party|parties|outing)/,'🎉'],[/\b(laundry)\b/,'🧺'],[/\b(cleaning|cleaner)\b/,'🧹'],[/\b(repairs?|maintenance)\b/,'🛠️'],
+  [/\b(security|guard)\b/,'💂'],[/\b(beauty|makeup|cosmetics)\b/,'💄'],[/\b(games?|gaming)\b/,'🎮'],[/\b(books?)\b/,'📚'],
+  [/\b(loans?|debt)\b/,'🤝'],[/\b(invest|investments?|stocks?)\b/,'📈'],[/\b(business|work|office)\b/,'💼'],
+  [/\b(staff|driver|maid|wages?)\b/,'👷'],[/\b(cash|atm|withdrawal)\b/,'🏧'],
+];
+function _guessIcon(name){
+  const s=String(name||'').toLowerCase().trim();if(!s)return '';
+  if(ITEM_ICONS[s])return ITEM_ICONS[s];
+  for(const [re,ic] of ICON_WORDS)if(re.test(s))return ic;
+  return '';
+}
 function saveItemIcons(m){
   cSet('sw3_item_icons',m);
   if(db)db.collection('appConfig').doc('itemIcons').set({icons:m,updatedAt:FV.serverTimestamp()})
@@ -4886,7 +4926,7 @@ function updateExpenseLines(){
   if(cw)cw.style.display=isNew?'block':'none';
   const lines=isNew?[]:getExpLines(cat).slice().sort((a,b)=>a.localeCompare(b));
   const sel=document.getElementById('e-payee-sel');
-  if(sel){sel.innerHTML=['-- Select --',...lines,'+ Add new'].map(l=>`<option value="${esc(l)}">${esc(l)}</option>`).join('');delete sel.dataset.allowEmpty;}
+  if(sel){sel.innerHTML=['-- Select --',...lines,'+ Add new'].map(l=>{const g=(l==='-- Select --'||l==='+ Add new'||_firstEmoji(l))?'':_guessIcon(l);return `<option value="${esc(l)}">${g?g+' ':''}${esc(l)}</option>`;}).join('');delete sel.dataset.allowEmpty;}
   const wrap=document.getElementById('e-payee-new-wrap');if(wrap)wrap.style.display='none';
   // A new category has no items yet, so its first item is new too.
   if(isNew&&sel){sel.value='+ Add new';handlePayeeSel();setTimeout(()=>document.getElementById('e-cat-new')?.focus(),0);}
@@ -4906,7 +4946,7 @@ function _hideNewCat(){
 // and returns its name; null if the name is empty.
 function _createCat(name,emoji){
   name=String(name||'').trim();if(!name)return null;
-  const icon=emoji&&emoji!=='📦'?emoji:'';
+  const icon=emoji&&emoji!=='📦'?emoji:_guessIcon(name);
   const hidden=getHiddenCats();
   const restored=hidden.find(h=>h.toLowerCase()===name.toLowerCase());
   if(restored){saveCustomCats(getCustomCats(),icon?{...getCustomIcons(),[restored]:icon}:null,hidden.filter(h=>h!==restored));return restored;}
@@ -8917,7 +8957,7 @@ function addCustomCat(){
   const name=input.value.trim();
   if(!name){toast('Enter a category name');return;}
   const emojiBtn=document.getElementById('new-cat-emoji');
-  const emoji=iconBtnValue(emojiBtn)||'📦';
+  const emoji=iconBtnValue(emojiBtn)||_guessIcon(name)||'📦';
   setIconBtn(emojiBtn,'');
   // A deleted built-in category with this name comes back.
   const hidden=getHiddenCats();
