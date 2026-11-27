@@ -170,7 +170,26 @@ const MS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec
 // purpose (v4.5): each user adds their own payees, stored in their account
 // (appConfig/customLines). The owner's old personal lines were moved into
 // their account by the one-time v4.5 import (code removed in v4.6).
+// v4.11 slimmed this list; people who used the app before keep the old one
+// (see _migrateCatsV2 and CAT_LINES_V1).
 const CAT_LINES = {
+  'Transport': ['Fuel','Taxi / ride-hailing','Public transport'],
+  'Car maintenance': ['Car service','Vehicle papers'],
+  'Utilities': ['Power','Water','Cooking gas'],
+  'Domestic': ['Rent','Service charge','Laundry','Home repairs','Cleaning'],
+  'Food': ['Eat out','Lunch'],
+  'Groceries': ['Supermarket','Market'],
+  'Education': ['School fees','Tuition','Books'],
+  'Internet services': ['Internet','Airtime / data'],
+  'Recreation': ['Outing','TV subscription'],
+  'Personal care': ['Personal care'],
+  'Gifts and donations': ['Gifts','Donations'],
+  'Loans': [],
+  'Others': ['Cash withdrawal','Others'],
+};
+const _BASE_CATS = Object.keys(CAT_LINES);
+// The built-in list before v4.11, with the icons of the categories it dropped.
+const CAT_LINES_V1 = {
   'Utilities': ['Power','Water'],
   'Fuel': ['Fuel','Gas'],
   'Car maintenance': ['Car service','Car wash','Vehicle papers renewal'],
@@ -187,7 +206,7 @@ const CAT_LINES = {
   'Work Travel': ['Taxi','Flights','Hotel'],
   'Education': ['Tuition','Books'],
 };
-const _BASE_CATS = Object.keys(CAT_LINES);
+const CAT_ICONS_V1 = {'Fuel':'⛽','Kids':'🧒','Work Travel':'✈️'};
 // Custom categories and their emoji (the emoji used to live only in memory,
 // so a new category lost its icon on reload).
 // Icons in sw3_custom_icons override the built-in CAT_ICONS too (v4.9.4), so
@@ -272,21 +291,19 @@ function getAllCats(){const h=getHiddenCats();return[..._BASE_CATS.filter(c=>!h.
 
 // ── ICONS ──────────────────────────────────────────────────────────────────
 const CAT_ICONS = {
-  'Utilities':          '💡',
-  'Fuel':               '⛽',
+  'Transport':          '🚕',
   'Car maintenance':    '🔧',
+  'Utilities':          '💡',
   'Domestic':           '🏠',
   'Food':               '🍽️',
   'Groceries':          '🛒',
-  'Kids':               '🧒',
+  'Education':          '📚',
   'Internet services':  '📡',
   'Recreation':         '🎬',
   'Personal care':      '💊',
   'Gifts and donations':'🎁',
   'Loans':              '🤝',
   'Others':             '📦',
-  'Work Travel':        '✈️',
-  'Education':          '📚',
 };
 
 // A category's icon is an emoji or (v4.9.5) a small image (data: URL).
@@ -716,26 +733,19 @@ const FX_RATES = {
 let DEF_BUDGETS={};
 let FIXED_OBL=[];
 
-// ── SMART CATEGORISATION — payee keyword → category ──
+// ── SMART CATEGORISATION — an item name → the category it's listed under ──
+// Exact item names only. The old keyword guesses (v4.10 and before) named
+// particular shops and filed every taxi under Work Travel; removed in v4.11.
 const PAYEE_CAT_MAP=(()=>{const m={};Object.entries(CAT_LINES).forEach(([cat,lines])=>{lines.forEach(l=>{m[l.toLowerCase()]=cat;});});return m;})();
-const PAYEE_KEYWORDS=[
-  {kw:'spar',cat:'Groceries'},{kw:'ebeano',cat:'Groceries'},{kw:'blenco',cat:'Groceries'},{kw:'shoprite',cat:'Groceries'},{kw:'supermart',cat:'Groceries'},{kw:'market',cat:'Groceries'},
-  {kw:'fuel',cat:'Fuel'},{kw:'petrol',cat:'Fuel'},{kw:'diesel',cat:'Fuel'},{kw:'gas',cat:'Fuel'},
-  {kw:'netflix',cat:'Internet services'},{kw:'amazon',cat:'Internet services'},{kw:'airtime',cat:'Internet services'},{kw:'dstv',cat:'Recreation'},{kw:'gotv',cat:'Recreation'},
-  {kw:'uber',cat:'Work Travel'},{kw:'bolt',cat:'Work Travel'},{kw:'taxi',cat:'Work Travel'},
-  {kw:'pharmacy',cat:'Personal care'},{kw:'drug',cat:'Personal care'},{kw:'hospital',cat:'Personal care'},
-  {kw:'school',cat:'Kids'},{kw:'tuition',cat:'Education'},{kw:'fees',cat:'Kids'},
-  {kw:'rent',cat:'Domestic'},{kw:'laundry',cat:'Domestic'},{kw:'cleaner',cat:'Domestic'},
-  {kw:'restaurant',cat:'Food'},{kw:'lunch',cat:'Food'},{kw:'dinner',cat:'Food'},{kw:'eat',cat:'Food'},
-];
 function smartCat(payee){
   if(!payee)return null;
   const lower=payee.toLowerCase().trim();
-  if(PAYEE_CAT_MAP[lower])return PAYEE_CAT_MAP[lower];
-  // The user's own payee lines (appConfig/customLines) — most payees live here now
+  // The user's own payee lines (appConfig/customLines) come first: most
+  // payees live there, and they win over a built-in item of the same name.
   const cl=(typeof S!=='undefined'&&S.customExpLines)||{};
   for(const cat in cl){if(cat==='__removed__'||!Array.isArray(cl[cat]))continue;if(cl[cat].some(p=>String(p).toLowerCase()===lower))return cat;}
-  for(const{kw,cat}of PAYEE_KEYWORDS){if(lower.includes(kw))return cat;}
+  const b=PAYEE_CAT_MAP[lower];
+  if(b&&!getHiddenCats().includes(b))return b;
   return null;
 }
 
@@ -760,6 +770,50 @@ async function loadProfile(){
     const doc=await db.collection('appConfig').doc('profile').get();
     if(doc.exists){const p=doc.data();delete p.updatedAt;cSet(PROFILE_KEY,p);_applyProfile(p);}
   }catch(e){_warnLoad('loadProfile',e);}
+}
+
+// v4.11 replaced the built-in categories (CAT_LINES_V1 → CAT_LINES). Anyone
+// who set up the app before that keeps exactly the lists they had: dropped
+// categories and items become their own, and the new ones are hidden (they
+// can add them back by name). Runs once per account; profile.catsV records it.
+async function _migrateCatsV2(){
+  const p=getProfile();
+  if(!p||p.catsV>=2)return;
+  if(!p.onboarded){saveProfile({catsV:2});return;} // new user: the new list is theirs
+  // Only with the account's current lists in hand; never on top of an
+  // empty cache after a failed read.
+  if(db&&DATA_MODE==='cloud'){
+    try{
+      const [c,l]=await Promise.all([db.collection('appConfig').doc('customCats').get(),db.collection('appConfig').doc('customLines').get()]);
+      if(c.exists){const d=c.data();if(Array.isArray(d.cats))cSet('sw3_custom_cats',d.cats);if(d.icons)cSet('sw3_custom_icons',d.icons);if(Array.isArray(d.hidden))cSet('sw3_hidden_cats',d.hidden);}
+      if(l.exists){const d=l.data();if(d.lines&&typeof d.lines==='object'){S.customExpLines={...d.lines,...(d.removed?{__removed__:d.removed}:{})};}}
+    }catch(e){console.warn('category update postponed: lists not reachable',e);return;}
+  }
+  const hidden=getHiddenCats(),cats=getCustomCats().slice(),icons={...getCustomIcons()};
+  const cl=S.customExpLines||(S.customExpLines={});
+  const rem=cl.__removed__||(cl.__removed__={});
+  // Keep what the old list gave them.
+  for(const [cat,lines] of Object.entries(CAT_LINES_V1)){
+    if(hidden.includes(cat))continue;
+    if(!_BASE_CATS.includes(cat)&&!cats.includes(cat)){
+      cats.push(cat);
+      if(!icons[cat]&&CAT_ICONS_V1[cat])icons[cat]=CAT_ICONS_V1[cat];
+    }
+    const gone=rem[cat]||[];
+    const keep=lines.filter(l=>!gone.includes(l)&&!(CAT_LINES[cat]||[]).includes(l));
+    if(keep.length)cl[cat]=[...new Set([...(cl[cat]||[]),...keep])];
+  }
+  // Hide what the new list adds.
+  const newHidden=[...hidden];
+  for(const [cat,lines] of Object.entries(CAT_LINES)){
+    if(!(cat in CAT_LINES_V1)){if(!newHidden.includes(cat)&&!cats.includes(cat))newHidden.push(cat);continue;}
+    if(hidden.includes(cat))continue;
+    const fresh=lines.filter(l=>!CAT_LINES_V1[cat].includes(l)&&!(cl[cat]||[]).includes(l));
+    if(fresh.length)rem[cat]=[...new Set([...(rem[cat]||[]),...fresh])];
+  }
+  saveCustomCats(cats,icons,newHidden);
+  saveCustomLines();
+  saveProfile({catsV:2});
 }
 
 // ── RECURRING ENGINE ──
@@ -1684,6 +1738,7 @@ function _onOldHost(){return /^(www\.)?apowo\.app$/.test(location.hostname);}
 async function syncAll(){
   const m=S.expMonth,y=S.expYear;
   await Promise.all([loadTxns(m,y),loadIncome(m,y),loadInvData(m,y),loadCashData(m,y),loadDebtors(),loadBudgets(m,y),loadHistoricalSummary(),loadInvConfig(),loadCashLogos(),loadCashAccounts(),loadLoans(),loadFxOverrides(),loadNWConfig(),loadRecurring(),loadCustomCats(),loadCustomLines(),loadAiChats(),loadGoals(),loadItemIcons(),loadAiKeys(),loadSpecialBudgets(),loadInterestPosts(),loadProfile(),loadSharedAiKeys(),loadCashInterest(),loadFxAuto()]);
+  await _migrateCatsV2();
 }
 
 // ── REALTIME LISTENER ─────────────────────────────────────────────────────
@@ -4826,10 +4881,40 @@ function getExpLines(cat){
 }
 function updateExpenseLines(){
   const cat=document.getElementById('e-cat')?.value;if(!cat)return;
-  const lines=getExpLines(cat).slice().sort((a,b)=>a.localeCompare(b));
+  const isNew=cat===NEW_CAT;
+  const cw=document.getElementById('e-cat-new-wrap');
+  if(cw)cw.style.display=isNew?'block':'none';
+  const lines=isNew?[]:getExpLines(cat).slice().sort((a,b)=>a.localeCompare(b));
   const sel=document.getElementById('e-payee-sel');
   if(sel){sel.innerHTML=['-- Select --',...lines,'+ Add new'].map(l=>`<option value="${esc(l)}">${esc(l)}</option>`).join('');delete sel.dataset.allowEmpty;}
   const wrap=document.getElementById('e-payee-new-wrap');if(wrap)wrap.style.display='none';
+  // A new category has no items yet, so its first item is new too.
+  if(isNew&&sel){sel.value='+ Add new';handlePayeeSel();setTimeout(()=>document.getElementById('e-cat-new')?.focus(),0);}
+}
+// The expense form's category list ends with "+ Add new", like "Spent on".
+const NEW_CAT='__newcat__';
+function _expCatOpts(){
+  return getAllCats().map(c=>`<option value="${esc(c)}">${catIcoTxt(c)?catIcoTxt(c)+' ':''}${esc(c)}</option>`).join('')
+    +`<option value="${NEW_CAT}">+ Add new</option>`;
+}
+function _hideNewCat(){
+  const w=document.getElementById('e-cat-new-wrap');if(w)w.style.display='none';
+  const i=document.getElementById('e-cat-new');if(i)i.value='';
+  const b=document.getElementById('e-cat-emoji');if(b)setIconBtn(b,'');
+}
+// Creates a category (or brings back a deleted built-in one of that name)
+// and returns its name; null if the name is empty.
+function _createCat(name,emoji){
+  name=String(name||'').trim();if(!name)return null;
+  const icon=emoji&&emoji!=='📦'?emoji:'';
+  const hidden=getHiddenCats();
+  const restored=hidden.find(h=>h.toLowerCase()===name.toLowerCase());
+  if(restored){saveCustomCats(getCustomCats(),icon?{...getCustomIcons(),[restored]:icon}:null,hidden.filter(h=>h!==restored));return restored;}
+  const existing=getAllCats().find(c=>c.toLowerCase()===name.toLowerCase());
+  if(existing)return existing;
+  const cats=getCustomCats();cats.push(name);
+  saveCustomCats(cats,{...getCustomIcons(),[name]:icon||'📦'});
+  return name;
 }
 function handlePayeeSel(){
   const val=document.getElementById('e-payee-sel')?.value;
@@ -4855,7 +4940,7 @@ function openExpModal(type){
   const qn=document.getElementById('e-notes');if(qn)delete qn.dataset.qa;
   const ecur=document.getElementById('e-cur');if(ecur)ecur.value='NGN';
   const catSel=document.getElementById('e-cat');
-  catSel.innerHTML=getAllCats().map(c=>`<option value="${esc(c)}">${catIcoTxt(c)?catIcoTxt(c)+' ':''}${esc(c)}</option>`).join('');
+  catSel.innerHTML=_expCatOpts();
   const bankOpts=cashOptsWithBal();
   document.getElementById('e-bank').innerHTML=bankOpts;
   updateExpAmtLabel();
@@ -4866,7 +4951,7 @@ function openExpModal(type){
   document.getElementById('e-amt').value='';
   document.getElementById('e-notes').value='';
   document.getElementById('e-payee-new').value='';
-  document.getElementById('e-payee-new-wrap').style.display='none';
+  document.getElementById('e-payee-new-wrap').style.display='none';_hideNewCat();
   document.getElementById('e-edit-id').value='';
   _setEditMode(false);
   const rr=document.getElementById('e-recur');if(rr)rr.value='';
@@ -6256,6 +6341,18 @@ async function saveExpense(){
   }
 
   // ── Expense ──
+  // "+ Add new" category: check everything first, then create it, so a
+  // mistake elsewhere in the form doesn't leave an empty category behind.
+  if(document.getElementById('e-cat').value===NEW_CAT){
+    const nm=document.getElementById('e-cat-new').value.trim();
+    if(!nm){toast('Name the new category');document.getElementById('e-cat-new')?.focus();return;}
+    const ps=document.getElementById('e-payee-sel').value;
+    if(ps==='-- Select --'||(ps==='+ Add new'&&!document.getElementById('e-payee-new').value.trim())){toast('Name what it was spent on');document.getElementById('e-payee-new')?.focus();return;}
+    const made=_createCat(nm,iconBtnValue(document.getElementById('e-cat-emoji')));
+    _refreshCatSelects();
+    const cs=document.getElementById('e-cat');cs.value=made;
+    document.getElementById('e-cat-new-wrap').style.display='none';
+  }
   const paySel=document.getElementById('e-payee-sel').value;let payee=paySel;
   if(paySel==='+ Add new'){
     payee=document.getElementById('e-payee-new').value.trim();
@@ -8786,8 +8883,8 @@ function _catKey(c){return String(c).replace(/[^a-z0-9]/gi,'_');}
 function _refreshCatSelects(){
   const catSel=document.getElementById('e-cat');if(!catSel)return;
   const v=catSel.value;
-  catSel.innerHTML=getAllCats().map(c=>`<option value="${esc(c)}">${catIcoTxt(c)?catIcoTxt(c)+' ':''}${esc(c)}</option>`).join('');
-  if(getAllCats().includes(v))catSel.value=v;
+  catSel.innerHTML=_expCatOpts();
+  if(getAllCats().includes(v)||v===NEW_CAT)catSel.value=v;
 }
 // Expenses and repeating bills filed under a category. Asks the database, not
 // this device's month caches: those only hold months that were opened here,
@@ -9720,7 +9817,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.10.2</div><div style="color:var(--text3);margin-top:4px">v4.10.2: Debtors with several debts now fold under their name: tap the name to show or hide each debt.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.11.0</div><div style="color:var(--text3);margin-top:4px">v4.11.0: New users start with a simpler set of categories. The expense form can now add a category on the spot: pick + Add new in Category.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, exchange rates, balance audit</span></summary>
@@ -10651,7 +10748,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.10.2';
+const APP_VERSION='v4.11.0';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});

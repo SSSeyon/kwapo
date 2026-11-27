@@ -233,7 +233,7 @@ async function suFinish(){
   await _acctBusy('acct-go','Saving…',async()=>{
     _suCommit();
     await _suSaveOpening();
-    saveProfile({onboarded:true,createdAt:Date.now()});
+    saveProfile({onboarded:true,createdAt:Date.now(),catsV:2});
     _suReset();acctClose();
     renderAll();
     toast('All set. Add your first expense with the + button.');
