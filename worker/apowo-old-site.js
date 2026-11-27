@@ -28,7 +28,12 @@ export default {
       const v = request.headers.get(h);
       if (v) fwd.set(h, v);
     }
-    const res = await fetch(NEW + url.pathname + url.search, { method: request.method, headers: fwd, redirect: 'manual' });
+    const path = url.pathname + url.search;
+    let res;
+    // Right after the move GitHub may not have issued kwapo.app's certificate
+    // yet; plain http works until "Enforce HTTPS" is on.
+    try { res = await fetch(NEW + path, { method: request.method, headers: fwd, redirect: 'manual' }); }
+    catch { res = await fetch('http://kwapo.app' + path, { method: request.method, headers: fwd, redirect: 'manual' }); }
 
     const headers = new Headers(res.headers);
     const loc = headers.get('Location');
