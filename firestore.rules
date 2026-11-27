@@ -1,10 +1,10 @@
 rules_version = '2';
-// apowo (v4.9) — paste into Firebase console → Firestore → Rules → Publish.
+// kwapo (v4.9) — paste into Firebase console → Firestore → Rules → Publish.
 // The uid in isAppOwner() is the owner's (Authentication → Users) — keep it
 // identical to OWNER_UID in app.js.
 //
-// ORDER MATTERS: publish this only AFTER the apowo API worker is live at
-// https://api.apowo.app (see worker/README.md). This version stops public
+// ORDER MATTERS: publish this only AFTER the API worker is live at
+// https://api.kwapo.app (see worker/README.md). This version stops public
 // reads of publicConfig, which is where the shared Gemini key used to be; until
 // the worker answers, people without their own key would lose AI.
 service cloud.firestore {
@@ -55,7 +55,7 @@ service cloud.firestore {
     }
 
     // Formerly the shared Gemini keys, readable by everyone. The key now lives
-    // in the apowo API worker; only the owner can see or change what's left.
+    // in the API worker; only the owner can see or change what's left.
     match /publicConfig/{doc} {
       allow read, write: if isAppOwner();
     }

@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "apowo",
-  "short_name": "apowo",
+  "name": "kwapo",
+  "short_name": "kwapo",
   "description": "Track spending, income, savings and investments in naira and dollars. Free, works offline, and your data is encrypted on your device.",
   "lang": "en",
   "start_url": "./",

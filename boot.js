@@ -1,4 +1,4 @@
-// apowo boot (v4.9). Runs first thing in <body>, before the deferred scripts.
+// kwapo boot (v4.9). Runs first thing in <body>, before the deferred scripts.
 // Kept tiny and dependency-free.
 (function () {
   // 1. Refuse to run inside another site's frame (clickjacking). GitHub Pages
@@ -24,10 +24,10 @@
   } catch (e) {}
 
   // 3. Crash reports. Uncaught errors and rejected promises are sent (at most
-  //    5 per session, no duplicates) to the apowo API, which logs them for the
+  //    5 per session, no duplicates) to the kwapo API, which logs them for the
   //    owner. Only the error text, file/line and app version are sent: no
   //    financial data, no account details.
-  const ENDPOINT = 'https://api.apowo.app/report';
+  const ENDPOINT = 'https://api.kwapo.app/report';
   const sent = new Set();
   function report(msg, src, stack) {
     try {

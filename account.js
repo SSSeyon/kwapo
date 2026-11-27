@@ -83,11 +83,11 @@ function _acctOnEnter(ev,fn){if(ev.key==='Enter'){ev.preventDefault();fn();}}
 function acctShowWhy(legacy){
   _acctShow(`
     <div class="acct-back" onclick="acctClose()">✕ Not now</div>
-    <h2>${legacy?'apowo now has private accounts':'Keep your data safe and everywhere'}</h2>
+    <h2>${legacy?'kwapo now has private accounts':'Keep your data safe and everywhere'}</h2>
     <div class="acct-sub">${legacy
       ?'Your data used to sync through a shared database. Create an account to keep syncing: from now on it is encrypted so only you can read it.'
-      :"You don't need an account to use apowo. Right now your data is saved on this device only. An account adds:"}</div>
-    <div class="acct-li"><span class="i">🔄</span><div><b>Sync across your devices</b>Use apowo on your phone, tablet and laptop, always up to date.</div></div>
+      :"You don't need an account to use kwapo. Right now your data is saved on this device only. An account adds:"}</div>
+    <div class="acct-li"><span class="i">🔄</span><div><b>Sync across your devices</b>Use kwapo on your phone, tablet and laptop, always up to date.</div></div>
     <div class="acct-li"><span class="i">🛟</span><div><b>Get your data back</b>Lose or change your phone and everything is still there when you sign in.</div></div>
     <div class="acct-li"><span class="i">🔒</span><div><b>Private by design</b>Your data is encrypted on your device before it's synced. Nobody else can read it, not even the app's creator.</div></div>
     <div class="acct-spacer"></div>
@@ -149,15 +149,15 @@ function acctCopyCode(){
 function acctSaveCode(){
   const c=document.getElementById('acct-code').textContent;
   const u=VAULT.username||'';
-  const txt=`apowo recovery code\n\nUsername: ${u}\nRecovery code: ${c}\n\nKeep this somewhere safe. With your username, it lets you reset a forgotten password.\n`;
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));a.download='apowo-recovery-code.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  const txt=`kwapo recovery code\n\nUsername: ${u}\nRecovery code: ${c}\n\nKeep this somewhere safe. With your username, it lets you reset a forgotten password.\n`;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));a.download='kwapo-recovery-code.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 // Sent from the user's own email app (mailto:), so the code never passes
 // through anything the app's creator runs.
 function _acctRecoveryMail(to,username,code){
   const link=location.origin+location.pathname;
-  const body=`apowo recovery code\n\nUsername: ${username}\nRecovery code: ${code}\n\nIf you forget your password: open ${link} , choose "I already have an account", then "Forgot password? Use your recovery code".\n\nKeep this email private. With your username, this code lets someone reset your password.`;
-  location.href=`mailto:${encodeURIComponent(to||'')}?subject=${encodeURIComponent('apowo recovery code')}&body=${encodeURIComponent(body)}`;
+  const body=`kwapo recovery code\n\nUsername: ${username}\nRecovery code: ${code}\n\nIf you forget your password: open ${link} , choose "I already have an account", then "Forgot password? Use your recovery code".\n\nKeep this email private. With your username, this code lets someone reset your password.`;
+  location.href=`mailto:${encodeURIComponent(to||'')}?subject=${encodeURIComponent('kwapo recovery code')}&body=${encodeURIComponent(body)}`;
 }
 function acctEmailCode(){
   _acctRecoveryMail(_acctCodeEmail,_acctCodeUser,document.getElementById('acct-code').textContent);
@@ -192,7 +192,7 @@ function acctShowRecover(){
   _acctShow(`
     <div class="acct-back" onclick="acctShowSignIn()">‹ Back</div>
     <h2>Reset your password</h2>
-    <div class="acct-sub">Enter your username and the recovery code you saved when you created your account, then choose a new password. If you emailed the code to yourself, search your inbox for "apowo recovery code".</div>
+    <div class="acct-sub">Enter your username and the recovery code you saved when you created your account, then choose a new password. If you emailed the code to yourself, search your inbox for "kwapo recovery code".</div>
     <div><label class="ilabel">Username</label><input class="ifield" id="acct-u" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
     <div><label class="ilabel">Recovery code</label><input class="ifield" id="acct-c" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" style="font-family:var(--mono)"></div>
     <div><label class="ilabel">New password</label><input class="ifield" id="acct-p" type="password" autocomplete="new-password" placeholder="${VAULT.MIN_PASSWORD} or more characters"></div>
@@ -433,10 +433,10 @@ async function lockEnable(){
   if(DATA_MODE!=='cloud'){toast('Create an account first');return;}
   if(!await lockSupported()){toast("This device or browser doesn't support fingerprint or face unlock");return;}
   try{
-    const name=VAULT.username||'apowo';
+    const name=VAULT.username||'kwapo';
     const cred=await navigator.credentials.create({publicKey:{
       challenge:crypto.getRandomValues(new Uint8Array(32)),
-      rp:{name:'apowo'},
+      rp:{name:'kwapo'},
       user:{id:new TextEncoder().encode(String(VAULT.uid).slice(0,64)),name,displayName:name},
       pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
       authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'discouraged'},
@@ -464,8 +464,8 @@ function lockSetAfter(v){
 function renderAppLockCard(){
   const c=lockCfg();
   const body=DATA_MODE!=='cloud'
-    ?`<div class="exp-card-sub" style="margin-bottom:0">Lock apowo with your fingerprint, face or phone PIN. Sign in first: your password is the backup if the scan doesn't work.</div>`
-    :c?`<div class="exp-card-sub" style="margin-bottom:10px">On. apowo asks for your fingerprint, face or phone PIN when you open it.</div>
+    ?`<div class="exp-card-sub" style="margin-bottom:0">Lock kwapo with your fingerprint, face or phone PIN. Sign in first: your password is the backup if the scan doesn't work.</div>`
+    :c?`<div class="exp-card-sub" style="margin-bottom:10px">On. kwapo asks for your fingerprint, face or phone PIN when you open it.</div>
         <div style="display:flex;gap:8px;align-items:center">
           <label class="ilabel" style="margin:0;flex:1">Lock when I leave the app for</label>
           <select class="sfield" style="width:auto;font-size:0.72rem;padding:5px 8px" onchange="lockSetAfter(this.value)">
@@ -473,7 +473,7 @@ function renderAppLockCard(){
           </select>
         </div>
         <button class="btn btn-g btn-sm btn-full" style="margin-top:10px" onclick="lockDisable()">Turn off app lock</button>`
-    :`<div class="exp-card-sub" style="margin-bottom:10px">Ask for your fingerprint, face or phone PIN whenever apowo opens, so nobody else can look at your finances.</div>
+    :`<div class="exp-card-sub" style="margin-bottom:10px">Ask for your fingerprint, face or phone PIN whenever kwapo opens, so nobody else can look at your finances.</div>
       <button class="btn btn-p btn-sm btn-full" onclick="lockEnable()">Turn on app lock</button>`;
   return`<div class="exp-card" style="margin-top:10px"><div class="exp-card-title" style="margin-bottom:6px">🔒 App lock</div>${body}</div>`;
 }
@@ -491,7 +491,7 @@ function lockShow(){
   const ov=_lockOv();
   ov.innerHTML=`<div class="lk">
     <div class="lk-i">🔒</div>
-    <h2>apowo is locked</h2>
+    <h2>kwapo is locked</h2>
     <div class="lk-s">Use your fingerprint, face or phone PIN to open it.</div>
     <button class="btn btn-p btn-full" id="lk-go" onclick="lockTryUnlock()">Unlock</button>
     <div class="acct-err" id="lk-err"></div>
@@ -524,7 +524,7 @@ function lockShowPassword(){
   ov.innerHTML=`<div class="lk">
     <div class="lk-i">🔑</div>
     <h2>Enter your password</h2>
-    <div class="lk-s">Your apowo account password${VAULT.username?' for <b>'+_acctEsc(VAULT.username)+'</b>':''}.</div>
+    <div class="lk-s">Your kwapo account password${VAULT.username?' for <b>'+_acctEsc(VAULT.username)+'</b>':''}.</div>
     <input class="ifield" id="lk-p" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')lockDoPassword()">
     <div class="acct-err" id="lk-err"></div>
     <button class="btn btn-p btn-full" id="lk-go" onclick="lockDoPassword()">Unlock</button>

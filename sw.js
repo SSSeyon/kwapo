@@ -1,7 +1,7 @@
-// apowo Service Worker
+// kwapo Service Worker
 // Stale-while-revalidate for the HTML shell (instant boot, refreshed in the
 // background); cache-first for version-queried assets, fonts and CDN libs.
-const CACHE = 'spendwise-v26';
+const CACHE = 'spendwise-v27';
 
 // Only truly-static, rarely-changing assets are pre-cached. index.html,
 // app.js and styles.css are intentionally NOT pre-cached here: index.html is
@@ -35,7 +35,8 @@ const NETWORK_ONLY = [
   'securetoken.googleapis.com',
   'firebaseinstallations.googleapis.com',
   'generativelanguage.googleapis.com',
-  'api.apowo.app',              // AI service and crash reports
+  'api.kwapo.app',              // AI service and crash reports
+  'api.apowo.app',              // its old address (the app moved to kwapo.app)
   'open.er-api.com',            // daily exchange rates: never serve a cached copy
 ];
 // NOTE: fonts.gstatic.com is deliberately NOT network-only. Google serves font
@@ -157,7 +158,7 @@ self.addEventListener('fetch', event => {
       try {
         return await revalidate;
       } catch (err) {
-        return new Response('Offline — reconnect to load apowo.', {
+        return new Response('Offline — reconnect to load kwapo.', {
           status: 503, headers: { 'Content-Type': 'text/plain' },
         });
       }
@@ -179,7 +180,7 @@ self.addEventListener('fetch', event => {
         }
         return networkResponse;
       } catch (err) {
-        return new Response('Offline — open apowo while connected to cache it.', {
+        return new Response('Offline — open kwapo while connected to cache it.', {
           status: 503, headers: { 'Content-Type': 'text/plain' },
         });
       }

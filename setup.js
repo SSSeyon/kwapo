@@ -190,7 +190,7 @@ function _suRenderOnboard(){
   if(SU.step===0){
     _acctShow(`
       <div class="acct-spacer"></div>
-      <h2 style="font-size:1.6rem">Welcome to apowo</h2>
+      <h2 style="font-size:1.6rem">Welcome to kwapo</h2>
       <div class="acct-sub">Track your spending, cash, investments and net worth in one place. Everything stays on your device unless you choose to sync it.</div>
       <div class="acct-spacer"></div>
       <button class="btn btn-p btn-full" onclick="SU.step=1;SU.render()">Get started</button>

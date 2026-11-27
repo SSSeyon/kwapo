@@ -1,4 +1,4 @@
-// apowo API — a Cloudflare Worker at https://api.apowo.app
+// kwapo API — a Cloudflare Worker at https://api.kwapo.app (and its old address api.apowo.app)
 //
 //   POST /gemini/<model>  Forwards a Gemini generateContent request using the
 //                         shared key, which lives here as a secret and never
@@ -34,7 +34,8 @@
 // against the allowance. x-apowo-model names the model that answered.
 
 const PROJECT_ID = 'spendwise-d6393';
-const ALLOWED_ORIGINS = ['https://apowo.app'];
+// apowo.app is the old address; it still serves the app (see apowo-old-site.js).
+const ALLOWED_ORIGINS = ['https://kwapo.app', 'https://apowo.app'];
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const MAX_AI_BODY = 3 * 1024 * 1024;   // the app sends the user's whole history as context
 const MAX_REPORT_BODY = 8 * 1024;
@@ -101,7 +102,7 @@ async function gemini(request, env, ctx, cors, model) {
   const auth = request.headers.get('Authorization') || '';
   if (auth.startsWith('Bearer ')) {
     const uid = await verifyFirebaseToken(auth.slice(7));
-    if (!uid) return refuse('Your sign-in has expired. Reopen apowo and try again.', 401, cors);
+    if (!uid) return refuse('Your sign-in has expired. Reopen kwapo and try again.', 401, cors);
     who = 'uid:' + uid; signedIn = true;
   }
 
@@ -188,7 +189,7 @@ async function dailyAllowance(env, ctx, who, signedIn) {
   const mine = signedIn
     ? `You've used today's ${cap} AI requests. They reset at midnight UTC, or add your own free Gemini key under Keys….`
     : `Today's AI allowance for signed-out use is used up. Sign in for more, or add your own free Gemini key under Keys….`;
-  const everyone = `apowo's AI has reached today's limit for everyone. It resets at midnight UTC, or add your own free Gemini key under Keys….`;
+  const everyone = `kwapo's AI has reached today's limit for everyone. It resets at midnight UTC, or add your own free Gemini key under Keys….`;
 
   if (env.USAGE) {
     try {
@@ -255,7 +256,7 @@ async function report(request, env, cors) {
 //   128px), with CORS so the app can shrink it and store it with the user's
 //   data. Searches run here rather than in the app so people's typed names go
 //   to Wikidata and Google from this server, not from their device.
-const WIKIDATA_UA = { 'User-Agent': 'apowo-logo-search/1.0 (https://apowo.app)' };
+const WIKIDATA_UA = { 'User-Agent': 'kwapo-logo-search/1.0 (https://kwapo.app)' };
 const DOMAIN_RE = /^(?=.{3,100}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 function bareHost(s) {
   try { return new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s).hostname.toLowerCase().replace(/^www\./, ''); }

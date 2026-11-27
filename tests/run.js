@@ -1,4 +1,4 @@
-// apowo money tests. Pulls the real functions out of ../app.js by name and runs
+// kwapo money tests. Pulls the real functions out of ../app.js by name and runs
 // them against small fakes, so the tests can't drift from the shipped code.
 // Add a case: write t('what it checks', () => { ... eq(actual, expected) ... }).
 (async function () {

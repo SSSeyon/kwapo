@@ -1660,13 +1660,26 @@ function _renderModeBar(){
   if(!el){el=document.createElement('div');el.id='mode-bar';const app=document.querySelector('.app');if(app)app.prepend(el);else return;}
   const msg={
     local:['📱 Saved on this device only.','Sign in to sync','acctShowWhy()'],
-    legacy:['apowo now has private accounts.','Create yours to keep syncing','acctShowWhy(true)'],
+    legacy:['kwapo now has private accounts.','Create yours to keep syncing','acctShowWhy(true)'],
     locked:['🔒 Enter your password to unlock your data on this device.','Unlock','acctShowUnlock()'],
   }[DATA_MODE];
+  if(_onOldHost()){
+    // The app moved to kwapo.app. Browsers keep each site's data apart, so
+    // data saved only on this device must travel as a backup file; account
+    // data comes back by signing in there.
+    const go=`<a href="${NEW_HOME}" rel="noopener">Open kwapo.app ›</a>`;
+    el.style.display='';
+    el.innerHTML=DATA_MODE==='cloud'||DATA_MODE==='locked'
+      ?`<span>📦 kwapo has moved to <b>kwapo.app</b>. Sign in there with the same username and password.</span> ${go}`
+      :`<span>📦 kwapo has moved to <b>kwapo.app</b>. Your data is on this device only: download a backup, then open kwapo.app and use Settings → Data → Restore from Backup.</span> <a onclick="exportFullBackup()">Download backup ›</a> ${go}`;
+    return;
+  }
   if(!msg){el.style.display='none';el.innerHTML='';return;}
   el.style.display='';
   el.innerHTML=`<span>${msg[0]}</span>`+(msg[1]?` <a onclick="${msg[2]}">${msg[1]} ›</a>`:'');
 }
+const NEW_HOME='https://kwapo.app/';
+function _onOldHost(){return /^(www\.)?apowo\.app$/.test(location.hostname);}
 
 async function syncAll(){
   const m=S.expMonth,y=S.expYear;
@@ -2544,7 +2557,7 @@ function renderGetStarted(){
       <div style="flex:1;min-width:0"><div class="gs-t">${x.t}</div>${x.done?'':`<div class="gs-s">${x.s}</div>`}</div>
       ${x.done?'':'<span class="gs-go">›</span>'}
     </div>`).join('')}
-    <div class="gs-foot" onclick="openGuide()">New to apowo? <b>Read the guide ›</b></div>
+    <div class="gs-foot" onclick="openGuide()">New to kwapo? <b>Read the guide ›</b></div>
   </div>`;
 }
 function dismissGetStarted(){try{localStorage.setItem(GETSTARTED_LS,'1');}catch{}renderGetStarted();}
@@ -2604,7 +2617,7 @@ function dismissMonthReview(){
 async function shareMonthReview(){
   const d=_reviewData();if(!d)return;
   const name=`${MONTHS[d.pm-1]} ${d.py}`;
-  const lines=[`My ${name} with apowo`,
+  const lines=[`My ${name} with kwapo`,
     `Spent: ${fN(d.spent)}`+(d.prevSpent?` (${d.spent>d.prevSpent?'+':''}${Math.round((d.spent-d.prevSpent)/d.prevSpent*100)}% vs the month before)`:''),
     d.income?`Income: ${fN(d.income)}`:'',
     d.income?`${d.saved>=0?'Saved':'Overspent'}: ${fN(Math.abs(d.saved))}${d.saved>=0&&d.income?` (${Math.round(d.saved/d.income*100)}%)`:''}`:'',
@@ -2994,7 +3007,7 @@ function _firstEmoji(str){
 // open the emoji keyboard by themselves, so the picker says how to on a
 // computer (Windows: Win + . ; Mac: Ctrl + Cmd + Space).
 // For categories and items it can also search for a company's logo (through
-// the apowo API, /logo/search) or take an uploaded image. A chosen image is
+// the kwapo API, /logo/search) or take an uploaded image. A chosen image is
 // shrunk to a small PNG and stored as a data: URL in the user's own (encrypted)
 // settings, so it shows offline and the name is never sent anywhere again.
 var ICON_IMG_PX=64;
@@ -3220,12 +3233,12 @@ function _notifPermBanner(){
   const p=Notification.permission;
   if(p==='granted') return '';
   if(p==='denied') return `<div class="notif-empty" style="text-align:left;line-height:1.5">
-      🔕 Notifications are blocked for apowo on this device.<br>
+      🔕 Notifications are blocked for kwapo on this device.<br>
       Re-enable them in your browser's site settings for this page.
     </div>`;
   return `<div class="notif-empty" style="text-align:left;line-height:1.5;cursor:pointer" onclick="_enableNotifsFromGesture()">
       🔔 <span style="color:var(--accent);font-weight:600;text-decoration:underline">Turn on notifications for this device</span><br>
-      <span style="font-size:0.9em">Alerts will show while apowo is open.</span>
+      <span style="font-size:0.9em">Alerts will show while kwapo is open.</span>
     </div>`;
 }
 
@@ -3359,7 +3372,7 @@ async function _pushDeviceNotifs(alerts){
   for(const a of fresh){
     const id=_alertId(a);
     _sentPushIds.add(id);
-    const title='apowo — '+a.title;
+    const title='kwapo — '+a.title;
     // Relative path: the app is served from /spendwise/, so the previous
     // root-absolute '/favicon.ico' pointed outside the app at a file that does
     // not exist in this repo. Desktop tolerates a missing icon; Android does not.
@@ -5961,7 +5974,7 @@ async function closeMonthEarly(){
   if(_earlyClosed())return;
   const mon=_realMonth(),cur=_monLabel(mon),nxt=_nextMonLabel(mon);
   const [y,m]=mon.split('-').map(Number);
-  if(!confirm(`Close ${cur} now?\n\n• Interest for ${cur} is added to your accounts, dated ${fmtDate(_ymd(y,m,_daysInMonth(m,y)))}.\n• Bills due by 1 ${nxt.slice(0,3)} are posted.\n• apowo moves to ${nxt}: new entries are dated 1 ${nxt.slice(0,3)}.\n\nYou can reopen ${cur} until it really ends.`))return;
+  if(!confirm(`Close ${cur} now?\n\n• Interest for ${cur} is added to your accounts, dated ${fmtDate(_ymd(y,m,_daysInMonth(m,y)))}.\n• Bills due by 1 ${nxt.slice(0,3)} are posted.\n• kwapo moves to ${nxt}: new entries are dated 1 ${nxt.slice(0,3)}.\n\nYou can reopen ${cur} until it really ends.`))return;
   saveProfile({closedThrough:mon});
   _clockMoveViews(true);
   renderAll();
@@ -8566,7 +8579,7 @@ function renderSettGuide(){
   const sec=(title,body,open)=>`<details class="gd"${open?' open':''}><summary>${title}</summary><div class="gd-b">${body}</div></details>`;
   el.innerHTML=`
     <div class="exp-card" style="margin-top:10px">
-      <div class="exp-card-title">How to use apowo</div>
+      <div class="exp-card-title">How to use kwapo</div>
       <div class="exp-card-sub" style="margin-bottom:0">Tap a section to open it, or let the app show you, step by step, on the real screens:</div>
       <div class="gd-tours">${Object.entries(TOURS).map(([id,t])=>`<button class="gd-tour" onclick="startTour('${id}')"><span class="pl" aria-hidden="true">▶</span>${t.title}</button>`).join('')}</div>
     </div>
@@ -8581,7 +8594,7 @@ function renderSettGuide(){
       <p>New here? The <b>Getting started</b> checklist on Home walks you through these steps and ticks them off as you go.</p>
       <p class="gd-tip">The habit that matters most: log spending the same day. Everything else in the app is built from those entries.</p>`,true)}
     ${sec('Saving, syncing and privacy',`
-      <p>You can use apowo without an account. Your data is then saved <b>on this device only</b>: if you lose the phone or clear the browser, it's gone.</p>
+      <p>You can use kwapo without an account. Your data is then saved <b>on this device only</b>: if you lose the phone or clear the browser, it's gone.</p>
       <p><b>Create an account</b> (Settings → Data → Account) to:</p>
       <ul>
         <li>use the app on all your devices: sign in with the same username and password and everything syncs;</li>
@@ -8595,7 +8608,7 @@ function renderSettGuide(){
       <p>Two round buttons sit on every page (except the AI chat): <b>+</b> is <b>Quick add</b> and the 🎤 above it is <b>Say it</b> (speak or type the transaction). To ask the AI, open the <b>AI/Analytics</b> tab; it opens on the chat. If the buttons are covering something, <b>drag either one</b> to move them anywhere on the screen; they stay where you leave them.</p>
       <p><b>Quick add</b> opens the form for you to fill in yourself.</p>
       <p><b>Say it</b> is the fastest way. It opens its own screen and starts listening: say something like <i>"5k lunch from GTB yesterday"</i>, <i>"received 250k salary into Access"</i> or <i>"moved 20k from Opay to Kuda"</i>. Prefer to type? Tap the box under the mic and type it instead, then tap ✦. The form opens filled in; check it and tap Save. Nothing is saved until you do. Tap the big mic to stop early or to try again.</p>
-      <p><b>Closing a month early.</b> Done with a month before it ends (say on 29 Sept)? Tap <b>Close September</b> on Home (it shows in the last week of the month) or in Settings → Data → Month. September's interest is added, bills due are posted, and apowo moves to October: new entries are dated 1 Oct. If you date something in September afterwards, you're asked whether to post it on 1 Oct instead. Changed your mind? <b>Reopen September</b> until the month really ends.</p>
+      <p><b>Closing a month early.</b> Done with a month before it ends (say on 29 Sept)? Tap <b>Close September</b> on Home (it shows in the last week of the month) or in Settings → Data → Month. September's interest is added, bills due are posted, and kwapo moves to October: new entries are dated 1 Oct. If you date something in September afterwards, you're asked whether to post it on 1 Oct instead. Changed your mind? <b>Reopen September</b> until the month really ends.</p>
       <p>Filling in the form yourself, choose what you're recording:</p>
       <ul>
         <li><b>Paid in dollars or pounds from a naira account?</b> (e.g. a $6.93 subscription on your naira card) Switch the currency next to Amount to $ or £. It's converted at that month's rate and your account is charged in naira.</li>
@@ -9344,7 +9357,7 @@ async function exportFullBackup(){
     safeFetch(db.collection('cashLedger')),
   ]);
   const backup={
-    _meta:{version:'3.15.0',generated:todayStr(),description:'apowo full backup'},
+    _meta:{version:'3.15.0',generated:todayStr(),description:'kwapo full backup'},
     transactions:txDocs.map(d=>({...d.data(),_id:d.id})),
     income:incDocs.map(d=>({...d.data(),_id:d.id})),
     cashBalances:cashDocs.map(d=>d.data()),
@@ -9361,7 +9374,7 @@ async function exportFullBackup(){
   if(!totalDocs){toast('Nothing to export — check connection');return;}
   const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');a.href=url;a.download=`apowo-backup-${todayStr()}.json`;a.click();
+  const a=document.createElement('a');a.href=url;a.download=`kwapo-backup-${todayStr()}.json`;a.click();
   URL.revokeObjectURL(url);
   toast(`Backup downloaded (${totalDocs} records)`);haptic([8]);
 }
@@ -9603,7 +9616,7 @@ async function exportAll(fmt){
       const rows=_buildTxnSheet(txns,incRecs,'All Time');
       const csv=rows.map(r=>r.map(c=>typeof c==='string'&&c.includes(',')?`"${c}"`:String(c)).join(',')).join('\n');
       const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
-      const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='apowo_All.csv';a.click();URL.revokeObjectURL(url);
+      const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='kwapo_All.csv';a.click();URL.revokeObjectURL(url);
       toast('CSV downloaded');return;
     }
     // One workbook-style sheet per month that has any activity, oldest first
@@ -9611,7 +9624,7 @@ async function exportAll(fmt){
     [...txns,...incRecs].forEach(r=>{if(r.month&&r.year)keys.add(r.year*100+r.month);});
     const monthsList=[...keys].sort((a,b)=>a-b).map(k=>[k%100,Math.floor(k/100)]);
     if(!monthsList.length){toast('No data to export');return;}
-    await _exportMatrixXlsx(monthsList,txns,incRecs,'apowo_All');
+    await _exportMatrixXlsx(monthsList,txns,incRecs,'kwapo_All');
   }catch(e){console.error(e);toast('Error exporting — check console');}
 }
 
@@ -9639,10 +9652,10 @@ async function exportMonth(fmt){
       const rows=_buildTxnSheet(txns,incRecs,label);
       const csv=rows.map(r=>r.map(c=>typeof c==='string'&&c.includes(',')?`"${c}"`:String(c)).join(',')).join('\n');
       const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
-      const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`apowo_${MONTHS[m-1]}_${y}.csv`;a.click();URL.revokeObjectURL(url);
+      const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`kwapo_${MONTHS[m-1]}_${y}.csv`;a.click();URL.revokeObjectURL(url);
       toast('CSV downloaded');return;
     }
-    await _exportMatrixXlsx([[m,y]],txns,incRecs,`apowo_${MONTHS[m-1]}_${y}`);
+    await _exportMatrixXlsx([[m,y]],txns,incRecs,`kwapo_${MONTHS[m-1]}_${y}`);
   }catch(e){console.error(e);toast('Error exporting');}
 }
 
@@ -9686,8 +9699,8 @@ function renderSettData(){
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-title" style="margin-bottom:6px">Month</div>
       ${_earlyClosed()
-        ?`<div class="exp-card-sub" style="margin-bottom:10px">${_monLabel(_closedThrough())} is closed, so apowo is in ${_nextMonLabel(_closedThrough())} and new entries are dated ${fmtDate(todayStr())}. You can reopen it until it really ends.</div><button class="btn btn-g btn-sm btn-full" onclick="reopenMonth()">Reopen ${_monLabel(_closedThrough())}</button>`
-        :`<div class="exp-card-sub" style="margin-bottom:10px">Finished with ${MONTHS[new Date().getMonth()]} before it ends? Close it: its interest is added, bills due are posted and apowo moves to ${MONTHS[(new Date().getMonth()+1)%12]}, with new entries dated the 1st.</div><button class="btn btn-g btn-sm btn-full" onclick="closeMonthEarly()">Close ${MONTHS[new Date().getMonth()]} now</button>`}
+        ?`<div class="exp-card-sub" style="margin-bottom:10px">${_monLabel(_closedThrough())} is closed, so kwapo is in ${_nextMonLabel(_closedThrough())} and new entries are dated ${fmtDate(todayStr())}. You can reopen it until it really ends.</div><button class="btn btn-g btn-sm btn-full" onclick="reopenMonth()">Reopen ${_monLabel(_closedThrough())}</button>`
+        :`<div class="exp-card-sub" style="margin-bottom:10px">Finished with ${MONTHS[new Date().getMonth()]} before it ends? Close it: its interest is added, bills due are posted and kwapo moves to ${MONTHS[(new Date().getMonth()+1)%12]}, with new entries dated the 1st.</div><button class="btn btn-g btn-sm btn-full" onclick="closeMonthEarly()">Close ${MONTHS[new Date().getMonth()]} now</button>`}
     </div>
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-title" style="margin-bottom:6px">Help</div>
@@ -9696,7 +9709,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.9.10</div><div style="color:var(--text3);margin-top:4px">v4.9.10: AI answers faster when some AI models are slow: the AI service now skips a model that doesn't answer in time and uses the next one.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.10.0</div><div style="color:var(--text3);margin-top:4px">v4.10.0: apowo is now kwapo, at its new home kwapo.app. If you used the app without an account, download a backup here and restore it there.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, exchange rates, balance audit</span></summary>
@@ -9890,8 +9903,8 @@ function _tourTick(){
 // "Report a problem": opens the user's own email app, addressed to the
 // developer, with the details that help reproduce a bug. No personal data
 // (username, balances) is included; the user can add what they want.
-// Forwarded to the owner's inbox by Cloudflare Email Routing (apowo.app → Email).
-const FEEDBACK_EMAIL='hello@apowo.app';
+// Forwarded to the owner's inbox by Cloudflare Email Routing (kwapo.app → Email).
+const FEEDBACK_EMAIL='hello@kwapo.app';
 function reportProblem(){
   const body=[
     'What happened (and what did you expect)?','','','',
@@ -9903,7 +9916,7 @@ function reportProblem(){
     `Screen: ${screen.width}×${screen.height}, ${window.matchMedia('(display-mode: standalone)').matches?'installed app':'browser'}`,
     `Device: ${navigator.userAgent}`,
   ].join('\n');
-  location.href=`mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent('apowo problem report ('+APP_VERSION+')')}&body=${encodeURIComponent(body)}`;
+  location.href=`mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent('kwapo problem report ('+APP_VERSION+')')}&body=${encodeURIComponent(body)}`;
 }
 
 function clearFxOverride(k){
@@ -10627,7 +10640,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.9.10';
+const APP_VERSION='v4.10.0';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});
@@ -11149,17 +11162,17 @@ function _aiOwnKey(){
   return k&&k.key?k.key:'';
 }
 // Truthy when AI is usable. Without a key of their own, users go through
-// apowo's AI service (AI_PROXY), which holds the shared key server-side.
+// kwapo's AI service (AI_PROXY), which holds the shared key server-side.
 function _aiKey(){
   return _aiOwnKey()||_aiSharedKey()||(AI_PROXY?'proxy':'');
 }
 
-// ── apowo AI service (v4.9) ──
+// ── kwapo AI service (v4.9) ──
 // A Cloudflare Worker (worker/apowo-api.js) that holds the shared Gemini key
 // as a secret and limits use per person, so the key is never sent to devices.
 // Signed-in users send their Firebase ID token and are limited per account;
 // signed-out users are limited per network.
-var AI_PROXY='https://api.apowo.app';
+var AI_PROXY='https://api.kwapo.app';
 var _aiProxyDownAt=0;
 function _aiProxyUp(){return !!AI_PROXY&&Date.now()-_aiProxyDownAt>10*60*1000;}
 async function _aiIdToken(){
@@ -11219,9 +11232,9 @@ function renderApiKeysCard(){
   const shared=_aiShared(),hasShared=(shared.list||[]).length>0;
   const included=hasShared||!!AI_PROXY;
   const intro=isOwner()
-    ?`Your keys, encrypted in your account. <b>Everyone else uses apowo's AI service</b>, which holds the shared key as a Cloudflare secret (change it there, not here).`
+    ?`Your keys, encrypted in your account. <b>Everyone else uses kwapo's AI service</b>, which holds the shared key as a Cloudflare secret (change it there, not here).`
     :included
-      ?`AI is included: the AI Analyst uses apowo's shared AI service. You don't need to add anything. Optionally add your own Gemini key below and it will be used instead.`
+      ?`AI is included: the AI Analyst uses kwapo's shared AI service. You don't need to add anything. Optionally add your own Gemini key below and it will be used instead.`
       :`Add a Gemini API key to use the AI Analyst (AI/Analytics → AI).`;
   return`<div class="exp-card" style="margin-top:10px">
     <div class="exp-card-title" style="margin-bottom:6px">AI API Keys</div>
@@ -11454,8 +11467,8 @@ function _aiChatToText(c){
     .replace(/^#{1,6}\s+/gm,'')             // drop ATX heading hashes
     .trim();
   const body=c.msgs.filter(m=>m.r!=='e').map(m=>
-    (m.r==='u'?'🙋 Me:':'✦ apowo AI:')+'\n'+md(m.t)).join('\n\n');
-  return (c.title?c.title+'\n':'')+'— apowo AI conversation —\n\n'+body;
+    (m.r==='u'?'🙋 Me:':'✦ kwapo AI:')+'\n'+md(m.t)).join('\n\n');
+  return (c.title?c.title+'\n':'')+'— kwapo AI conversation —\n\n'+body;
 }
 // Share the active conversation. On mobile this opens the native share sheet
 // (WhatsApp appears there and it handles long text without URL limits); on
@@ -11466,7 +11479,7 @@ async function aiShareChat(){
   if(!c||!c.msgs.some(m=>m.r!=='e')){toast('Nothing to share yet');return;}
   const text=_aiChatToText(c);
   if(navigator.share){
-    try{await navigator.share({title:c.title||'apowo AI chat',text});}
+    try{await navigator.share({title:c.title||'kwapo AI chat',text});}
     catch(e){/* user dismissed the sheet — not an error */}
     return;
   }
@@ -11555,7 +11568,7 @@ async function _aiFetch(body,opts){
   // is unreachable.
   const own=_aiOwnKey();
   let viaProxy=!own&&_aiProxyUp();
-  if(!own&&!viaProxy&&!_aiSharedKey())throw new Error("apowo's AI service is unreachable — try again in a few minutes.");
+  if(!own&&!viaProxy&&!_aiSharedKey())throw new Error("kwapo's AI service is unreachable — try again in a few minutes.");
   const idToken=viaProxy?await _aiIdToken():'';
   const models=AI_MODELS.slice();
   let lastErr='no models reachable',allRateLimited=true;
@@ -11593,7 +11606,7 @@ async function _aiFetch(body,opts){
         // The service's own refusals (daily limit, sign-in expired) end the
         // attempt: another model won't change the answer.
         if(res.headers.get('x-apowo-refusal'))throw new Error(msg||'AI is unavailable right now.');
-        if(res.status===400||res.status===401||res.status===403)throw new Error("apowo's AI service couldn't answer"+(msg?': '+msg:'')+'. Try again later, or add your own Gemini key under Keys….');
+        if(res.status===400||res.status===401||res.status===403)throw new Error("kwapo's AI service couldn't answer"+(msg?': '+msg:'')+'. Try again later, or add your own Gemini key under Keys….');
       }
       if(res.status===400||res.status===401||res.status===403){
         const j=await res.json().catch(()=>({}));
@@ -11680,7 +11693,7 @@ async function _aiBuildContext(force){
   if(recur.length)sect.push('RECURRING ITEMS (bills and income that repeat):\n'+recur.map(r=>[r.type,r.payee,num(r.amount),r.frequency,'next '+r.nextRun].join('|')).join('\n'));
   const goals=getGoals();
   if(goals.length)sect.push('SAVINGS GOALS (name|target|saved so far|deadline):\n'+goals.map(g=>[g.name,num(g.target),num(g.current),g.deadline||''].join('|')).join('\n'));
-  const head=`You are apowo AI, the financial analyst built into this user's personal finance app. Today is ${todayStr()}.
+  const head=`You are kwapo AI, the financial analyst built into this user's personal finance app. Today is ${todayStr()}.
 All amounts are Nigerian Naira (NGN, ₦) unless marked otherwise. Dollar accounts: ${usdAccts.length?usdAccts.join(', '):'none'} (their balances and expenses are in USD; expense amount_NGN is already converted). Working FX assumption: 1 USD ≈ ₦${fx.USD}, 1 GBP ≈ ₦${fx.GBP}.
 Rules:
 - Ground every statement in the data below. Cite real months and real figures (use ₦ with thousands separators). Never invent or estimate numbers the data doesn't support — say plainly when it can't answer.
