@@ -41,10 +41,10 @@
      The spreadsheet library, the Sankey plugin and Firebase (only for people who
      sign in) load on first use (_LIBS in app.js). -->
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
-<link rel="stylesheet" href="styles.css?v=4.12.1">
+<link rel="stylesheet" href="styles.css?v=4.12.2">
 </head>
 <body>
-<script src="boot.js?v=4.12.1"></script>
+<script src="boot.js?v=4.12.2"></script>
 <div id="ptr-indicator"><span class="ptr-arrow" id="ptr-arrow">↓</span><span class="ptr-label" id="ptr-label">Pull to refresh</span></div>
 <div id="sw-update-banner"><span id="sw-update-msg">A new version is available</span><button onclick="forceHardRefresh()">Update now</button><button class="sw-dismiss" onclick="this.parentElement.style.display='none'">Later</button></div>
 <div class="offl" id="offl">⚡ Offline — showing cached data</div>
@@ -86,7 +86,7 @@
     <div class="pg-title" style="margin-bottom:0">Dashboard</div>
     <div style="display:flex;gap:6px;align-items:center">
       <button class="dash-edit-btn dash-search-btn" onclick="openGlobalSearch()" aria-label="Search every month" title="Search every month"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Search</button>
-      <button class="dash-edit-btn" id="dash-edit-btn" onclick="toggleDashEdit()">Edit</button>
+      <button class="dash-edit-btn" id="dash-edit-btn" onclick="toggleDashEdit()">Rearrange</button>
     </div>
   </div>
   <div class="stale-bar" id="stale-bar" style="display:none">◷ Cached data from <span id="stale-time"></span> — syncing…</div>
@@ -814,9 +814,9 @@
   </div>
 </div>
 
-<script defer src="vault.js?v=4.12.1"></script>
-<script defer src="account.js?v=4.12.1"></script>
-<script defer src="setup.js?v=4.12.1"></script>
-<script defer src="app.js?v=4.12.1"></script>
+<script defer src="vault.js?v=4.12.2"></script>
+<script defer src="account.js?v=4.12.2"></script>
+<script defer src="setup.js?v=4.12.2"></script>
+<script defer src="app.js?v=4.12.2"></script>
 </body>
 </html>

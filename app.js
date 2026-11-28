@@ -3871,7 +3871,7 @@ let _dragSrc=null;
 function toggleDashEdit(){
   _dashEditMode=!_dashEditMode;
   const btn=document.getElementById('dash-edit-btn');
-  if(btn) btn.textContent=_dashEditMode?'Editing…':'Edit';
+  if(btn) btn.textContent=_dashEditMode?'Rearranging…':'Rearrange';
   // Show/hide floating done bar
   let doneBar=document.getElementById('dash-done-bar');
   if(_dashEditMode){
@@ -9270,7 +9270,7 @@ function renderSettGuide(){
         <li>In the first week of a month, a <b>month in review</b> card sums up the month before. You can share it or hide it.</li>
         <li><b>Spend vs Budget</b>: how much of each category's budget you've used this month. Tap a category to see its expenses.</li>
         <li><b>Calendar</b> shows what you spent on each day. <b>Charts</b> cover cash flow, breakdown, 6-month trend and net worth. <b>Cash Flow</b> shows where the month's money came from and went, including loans and debts that moved money in or out of a bank (choose which in Settings → Advanced); Savings is what's left.</li>
-        <li>Tap <b>Edit</b> (top right) to reorder the cards.</li>
+        <li>Tap <b>Rearrange</b> (top right) to reorder the cards.</li>
         <li>The 🔔 bell shows alerts, like a category on track to go over budget.</li>
       </ul>`)}
     ${sec('Expenses page',`
@@ -10402,7 +10402,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.12.1</div><div style="color:var(--text3);margin-top:4px">v4.12.1: Fixes the 'nM is not defined' error on the Cash flow page.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.12.2</div><div style="color:var(--text3);margin-top:4px">v4.12.2: The Edit button on Home is now called Rearrange.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, cash flow chart, exchange rates, balance audit</span></summary>
@@ -11360,7 +11360,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.12.1';
+const APP_VERSION='v4.12.2';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});
