@@ -10402,7 +10402,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.12.0</div><div style="color:var(--text3);margin-top:4px">v4.12.0: Safer and simpler: AI is off until you turn it on, Firebase loads only for people who sign in, backup reminders, bill reminders, + adds income or a transfer on those pages, trip and event plans now live in Goals, and many first-run fixes.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.12.1</div><div style="color:var(--text3);margin-top:4px">v4.12.1: Fixes the 'nM is not defined' error on the Cash flow page.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, cash flow chart, exchange rates, balance audit</span></summary>
@@ -11360,7 +11360,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.12.0';
+const APP_VERSION='v4.12.1';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});
@@ -11483,6 +11483,7 @@ function renderCashFlowProjection(containerEl){
   if(hist.length<2){containerEl.innerHTML='<div class="csub" style="padding:8px 0">Need more history for projection</div>';return;}
   const avgInc=hist.reduce((s,h)=>s+(h.income||0),0)/hist.length;
   const avgExp=hist.reduce((s,h)=>s+(h.expenses||0),0)/hist.length;
+  const nM=hist.length+'m'; // months actually averaged
   const cashNow=cashTotalNGN(S.cash);
   let monthlyInt=0;
   const intMeta=getCashInterestMeta();
