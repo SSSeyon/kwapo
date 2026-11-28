@@ -29,10 +29,22 @@
   //    financial data, no account details.
   const ENDPOINT = 'https://api.kwapo.app/report';
   const sent = new Set();
+  // Error text can carry what someone typed (an amount, a name, an email), so
+  // email addresses and runs of digits are masked before anything is sent.
+  function scrub(s) {
+    return String(s || '')
+      .replace(/[^\s@'"<>()]+@[^\s@'"<>()]+\.[a-z]{2,}/gi, '[email]')
+      .replace(/\d[\d,.]{2,}/g, '#');
+  }
   function report(msg, src, stack) {
     try {
       if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return;
-      msg = String(msg || '').slice(0, 500);
+      msg = scrub(msg).slice(0, 500);
+      // Keep file:line:col in the stack readable; only mask digits elsewhere.
+      stack = String(stack || '').split('\n').map(function (l) {
+        const m = l.match(/^(.*?)(\(?[^\s()]*:\d+:\d+\)?)\s*$/);
+        return m ? scrub(m[1]) + m[2] : scrub(l);
+      }).join('\n');
       const sig = msg + '|' + src;
       if (!msg || sent.has(sig) || sent.size >= 5) return;
       sent.add(sig);

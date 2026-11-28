@@ -1,0 +1,66 @@
+# Deploy kwapo.app with the JavaScript minified (v4.12, P1).
+#
+# OFF until you switch it on, so nothing changes by accident:
+#   1. GitHub → Settings → Pages → Build and deployment → Source: "GitHub Actions".
+#   2. GitHub → Settings → Secrets and variables → Actions → Variables:
+#      add PAGES_VIA_ACTIONS = true
+# To go back: set Source to "Deploy from a branch" (main, /) and delete the variable.
+#
+# The repo keeps the readable source; only the published copy is minified.
+# The files left out mirror the exclude list in _config.yml.
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: ${{ vars.PAGES_VIA_ACTIONS == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Copy the public files
+        run: |
+          mkdir _site
+          rsync -a ./ _site/ \
+            --exclude .git --exclude .github --exclude _site \
+            --exclude firestore.rules --exclude bump-version.ps1 \
+            --exclude serve-spendwise.ps1 --exclude make-icons.ps1 \
+            --exclude worker --exclude tests --exclude README.md \
+            --exclude HANDOVER.md --exclude _config.yml
+          touch _site/.nojekyll
+
+      - name: Minify the scripts
+        run: |
+          npm install --no-save terser@5.31.0
+          for f in app.js vault.js account.js setup.js boot.js; do
+            npx terser "_site/$f" --compress --mangle --comments false -o "_site/$f"
+          done
+          # Function names must survive: the pages call them from onclick="".
+          ls -l _site/*.js
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

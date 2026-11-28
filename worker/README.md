@@ -43,3 +43,14 @@ Check it works: open kwapo, go to **Analytics → AI** and ask something, withou
 4. Deploy the new `apowo-api.js`. The worker creates its `ai_usage` table on first use.
 
 Until `USAGE` is bound, the KV counter keeps working as before.
+
+## Bill reminders (v4.12)
+
+The app's "Bill reminders" switch (Settings → General → Preferences) needs:
+
+1. This worker's v4.12 code deployed, with the `USAGE` D1 binding (the worker creates its `push_subs` and `push_keys` tables itself).
+2. A Cron Trigger: Workers → apowo-api → Settings → Triggers → Cron Triggers → `0 7 * * *` (8:00 in Lagos). `wrangler.toml` has it for terminal deploys.
+
+There is no key to paste: the worker makes its own push key pair the first time `GET /push/key` is called and keeps it in D1. Don't delete the `push_keys` table, or every phone has to turn reminders off and on again.
+
+What it stores per phone: a random id, the push address the browser gave, and the dates bills fall due. No names, amounts or account details. The daily run is logged as `apowo-reminders`.

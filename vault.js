@@ -317,7 +317,12 @@ const VAULT=(()=>{
   }
   if(typeof window!=='undefined') window.addEventListener('online',()=>{flushPending();});
 
-  const isDocIdPath=f=>f&&typeof f==='object'&&typeof f.isEqual==='function'&&f.isEqual(firebase.firestore.FieldPath.documentId());
+  // Firebase loads only for people who sign in (v4.12), so the device-only db
+  // must not need it: docIdPath() hands back a stand-in when it isn't there.
+  const _fbReady=()=>typeof firebase!=='undefined'&&!!firebase.firestore;
+  const DOCID={__docId:true,isEqual:o=>!!(o&&o.__docId)};
+  function docIdPath(){return _fbReady()?firebase.firestore.FieldPath.documentId():DOCID;}
+  const isDocIdPath=f=>!!(f&&typeof f==='object'&&(f.__docId||(_fbReady()&&typeof f.isEqual==='function'&&f.isEqual(firebase.firestore.FieldPath.documentId()))));
   function cmpOp(a,op,b){
     switch(op){
       case '==':return a===b;case '!=':return a!==b;
@@ -557,7 +562,7 @@ const VAULT=(()=>{
       // leaves the device in readable form.
       recCode:await seal(dekKey,te.encode(code),'reccode|'+forUid),
       recEmail:email?await seal(dekKey,te.encode(email),'recemail|'+forUid):null,
-      v:1,kind:username?'user':'google',username:username||null,salt,iter:PBKDF2_ITER,
+      v:1,kind:'user',username:username||null,salt,iter:PBKDF2_ITER,   // Google sign-in was removed in v4.7
       wrapPass:await seal(pk.kek,dekRaw,'dek|'+forUid),
       wrapRec:await seal(rk.kek,dekRaw,'dek-rec|'+forUid),
       // lets a signed-in device refresh the recovery doc after a password
@@ -786,7 +791,7 @@ const VAULT=(()=>{
     get raw(){return raw;},
     get uid(){return uid;},
     get unlocked(){return !!(dek&&uid);},
-    get username(){const u=firebase.auth().currentUser;return u&&u.email&&u.email.endsWith('@'+SYNTH_DOMAIN)?u.email.split('@')[0]:(u&&(u.email||u.displayName))||'';},
+    get username(){const u=typeof firebase!=='undefined'&&firebase.auth?firebase.auth().currentUser:null;return u&&u.email&&u.email.endsWith('@'+SYNTH_DOMAIN)?u.email.split('@')[0]:(u&&(u.email||u.displayName))||'';},
     restoreDevice,
     // accounts
     signUp,signIn,recover,changePassword,signOut,
@@ -794,7 +799,7 @@ const VAULT=(()=>{
 
     VaultError,normUser,validUser,MIN_PASSWORD,
     // data
-    udb,FV,
+    udb,FV,docIdPath,
     openLocal,clearLocal,uploadLocal,localDocCount,accountHasData,flushPending,
     pendingCount:()=>_incQueueGet().filter(x=>x.uid===uid).length,
     // test hooks

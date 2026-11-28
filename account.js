@@ -76,11 +76,14 @@ async function _acctBusy(btnId,label,fn){
   catch(e){_acctErr(e instanceof VAULT.VaultError?e.message:'Something went wrong. Check your connection and try again.');if(!(e instanceof VAULT.VaultError))console.warn('account step failed',e);}
   finally{if(b&&document.body.contains(b)){b.disabled=false;b.textContent=old;}}
 }
+// Firebase loads only when someone heads for an account screen (v4.12).
+function _acctPrefetch(){if(typeof _ensureFirebase==='function')_ensureFirebase().catch(e=>console.warn('Firebase not loaded yet',e));}
 function _acctOnEnter(ev,fn){if(ev.key==='Enter'){ev.preventDefault();fn();}}
 
 
 // ── 1. Why sign in ────────────────────────────────────────────────────────
 function acctShowWhy(legacy){
+  _acctPrefetch();
   _acctShow(`
     <div class="acct-back" onclick="acctClose()">✕ Not now</div>
     <h2>${legacy?'kwapo now has private accounts':'Keep your data safe and everywhere'}</h2>
@@ -89,7 +92,7 @@ function acctShowWhy(legacy){
       :"You don't need an account to use kwapo. Right now your data is saved on this device only. An account adds:"}</div>
     <div class="acct-li"><span class="i">🔄</span><div><b>Sync across your devices</b>Use kwapo on your phone, tablet and laptop, always up to date.</div></div>
     <div class="acct-li"><span class="i">🛟</span><div><b>Get your data back</b>Lose or change your phone and everything is still there when you sign in.</div></div>
-    <div class="acct-li"><span class="i">🔒</span><div><b>Private by design</b>Your data is encrypted on your device before it's synced. Nobody else can read it, not even the app's creator.</div></div>
+    <div class="acct-li"><span class="i">🔒</span><div><b>Private by design</b>Your data is encrypted on your device before it's synced. Nobody else can read it, not even the app's creator. The one exception is AI, which is off unless you turn it on: then your question and records go to Google Gemini to answer it.</div></div>
     <div class="acct-spacer"></div>
     <button class="btn btn-p btn-full" onclick="acctShowCreate()">Create account</button>
     <button class="btn btn-g btn-full" onclick="acctShowSignIn()">I already have an account</button>
@@ -114,6 +117,7 @@ function acctDoCreate(){
   const u=_acctVal('acct-u'),p=_acctVal('acct-p'),p2=_acctVal('acct-p2'),e=_acctVal('acct-e').trim();
   if(p!==p2){_acctErr("The passwords don't match.");return;}
   _acctBusy('acct-go','Creating…',async()=>{
+    await _ensureFirebase();
     const code=await VAULT.signUp(u,p,e);
     acctShowCode(code,()=>_acctAfterAuth({isNew:true}),{email:e,username:u});
   });
@@ -169,6 +173,7 @@ function acctCodeDone(){
 
 // ── 4. Sign in ────────────────────────────────────────────────────────────
 function acctShowSignIn(prefill){
+  _acctPrefetch();
   _acctShow(`
     <div class="acct-back" onclick="acctShowWhy()">‹ Back</div>
     <h2>Welcome back</h2>
@@ -181,6 +186,7 @@ function acctShowSignIn(prefill){
 }
 function acctDoSignIn(){
   _acctBusy('acct-go','Signing in…',async()=>{
+    await _ensureFirebase();
     const r=await VAULT.signIn(_acctVal('acct-u'),_acctVal('acct-p'));
     if(r.needsSetup) acctShowCode(r.code,()=>_acctAfterAuth({isNew:true}));
     else await _acctAfterAuth({isNew:false});
@@ -204,6 +210,7 @@ function acctShowRecover(){
 function acctDoRecover(){
   if(_acctVal('acct-p')!==_acctVal('acct-p2')){_acctErr("The passwords don't match.");return;}
   _acctBusy('acct-go','Resetting…',async()=>{
+    await _ensureFirebase();
     await VAULT.recover(_acctVal('acct-u'),_acctVal('acct-c'),_acctVal('acct-p'));
     toast('Password reset. Your recovery code still works.');
     await _acctAfterAuth({isNew:false});

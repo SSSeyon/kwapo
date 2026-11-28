@@ -7,6 +7,9 @@
 //                         to the Worker's logs (Workers → apowo-api → Logs).
 //   GET  /logo/search     Finds company logos by name, for category and item
 //   GET  /logo/img        icons (see "Logos" below).
+//   GET  /push/key        Bill reminders (v4.12): the public push key, and
+//   POST /push/subscribe  the phones to remind and the days bills fall due.
+//   POST /push/unsubscribe (Cron Trigger "0 7 * * *" sends them; see below.)
 //
 // Limits (all optional; each one is skipped when its binding is missing):
 //   BURST  Rate Limiting binding: requests per minute per person.
@@ -37,7 +40,7 @@ const PROJECT_ID = 'spendwise-d6393';
 // apowo.app is the old address; it still serves the app (see apowo-old-site.js).
 const ALLOWED_ORIGINS = ['https://kwapo.app', 'https://apowo.app'];
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-const MAX_AI_BODY = 3 * 1024 * 1024;   // the app sends the user's whole history as context
+const MAX_AI_BODY = 3 * 1024 * 1024;   // since v4.12 the app sends far less (monthly totals plus the months asked about)
 const MAX_REPORT_BODY = 8 * 1024;
 const MODEL_RE = /^gemini-[a-z0-9.\-]{1,40}$/;
 // Keep in step with AI_MODELS in app.js (best first).
@@ -67,6 +70,7 @@ export default {
       try {
         if (url.pathname === '/logo/search') return await logoSearch(url, request, env, cors);
         if (url.pathname === '/logo/img') return await logoImg(url, cors);
+        if (url.pathname === '/push/key') return await pushKey(env, cors);
       } catch (e) {
         console.error('logo error', e && e.stack || e);
         return json({ error: { message: 'Logo search hit an error.' } }, 500, cors);
@@ -77,6 +81,8 @@ export default {
 
     try {
       if (url.pathname === '/report') return await report(request, env, cors);
+      if (url.pathname === '/push/subscribe') return await pushSubscribe(request, env, cors);
+      if (url.pathname === '/push/unsubscribe') return await pushUnsubscribe(request, env, cors);
       const m = /^\/gemini\/([^/]+)$/.exec(url.pathname);
       if (m) return await gemini(request, env, ctx, cors, decodeURIComponent(m[1]));
       return json({ error: { message: 'Not found.' } }, 404, cors);
@@ -85,7 +91,103 @@ export default {
       return json({ error: { message: 'The AI service hit an error.' } }, 500, cors);
     }
   },
+  // Cron Trigger (v4.12): "0 7 * * *" = 8:00 in Lagos. Sends bill reminders.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(sendDueReminders(env).catch(e => console.error('reminders failed', e && e.stack || e)));
+  },
 };
+
+// ── Bill reminders (Web Push, v4.12) ───────────────────────────────────────
+// A phone that turns reminders on sends its push address and the DATES its
+// repeating bills fall due (no names, no amounts). At 8:00 Lagos time the cron
+// sends an empty push to every phone with a bill due today; the phone's
+// service worker shows "A bill is due today". Nothing about the bill itself
+// ever reaches this server.
+// The VAPID key pair (which proves the pushes come from kwapo) is made here on
+// first use and kept in the USAGE D1 database; its private half never leaves
+// Cloudflare. GET /push/key hands the app the public half.
+const PUSH_HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com|[a-z0-9.-]+\.push\.apple\.com)\//;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+let pushReady = false;
+async function pushDb(env) {
+  if (!env.USAGE) throw new Error('USAGE D1 binding missing');
+  if (!pushReady) {
+    await env.USAGE.prepare('CREATE TABLE IF NOT EXISTS push_subs (id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, days TEXT NOT NULL, sent TEXT, updated TEXT NOT NULL)').run();
+    await env.USAGE.prepare('CREATE TABLE IF NOT EXISTS push_keys (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run();
+    pushReady = true;
+  }
+  return env.USAGE;
+}
+function b64urlEncode(bytes) {
+  let s = ''; new Uint8Array(bytes).forEach(b => { s += String.fromCharCode(b); });
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function vapidKeys(env) {
+  const db = await pushDb(env);
+  const row = await db.prepare("SELECT v FROM push_keys WHERE k = 'vapid'").first('v');
+  if (row) return JSON.parse(row);
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const keys = {
+    pub: b64urlEncode(await crypto.subtle.exportKey('raw', kp.publicKey)),
+    priv: await crypto.subtle.exportKey('jwk', kp.privateKey),
+  };
+  // INSERT OR IGNORE: if two requests race, both then read the same stored pair.
+  await db.prepare("INSERT OR IGNORE INTO push_keys (k, v) VALUES ('vapid', ?1)").bind(JSON.stringify(keys)).run();
+  return JSON.parse(await db.prepare("SELECT v FROM push_keys WHERE k = 'vapid'").first('v'));
+}
+async function pushKey(env, cors) {
+  try { return json({ key: (await vapidKeys(env)).pub }, 200, { ...cors, 'Cache-Control': 'public, max-age=3600' }); }
+  catch (e) { console.warn('push key unavailable', e && e.message); return json({ error: { message: 'Reminders are not set up yet.' } }, 503, cors); }
+}
+async function pushSubscribe(request, env, cors) {
+  if (env.BURST) {
+    const { success } = await env.BURST.limit({ key: 'push:' + (request.headers.get('CF-Connecting-IP') || '') });
+    if (!success) return refuse('Too many requests. Try again in a minute.', 429, cors);
+  }
+  let b; try { b = JSON.parse((await request.text()).slice(0, 8192)); } catch { return json({ error: { message: 'Bad request.' } }, 400, cors); }
+  const id = String(b && b.id || ''), endpoint = String(b && b.endpoint || '');
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(id) || endpoint.length > 1000 || !PUSH_HOSTS.test(endpoint)) return json({ error: { message: 'Bad request.' } }, 400, cors);
+  const days = [...new Set((Array.isArray(b.days) ? b.days : []).map(String).filter(d => DAY_RE.test(d)))].sort().slice(0, 200);
+  const db = await pushDb(env);
+  await db.prepare('INSERT INTO push_subs (id, endpoint, days, sent, updated) VALUES (?1, ?2, ?3, NULL, ?4) ON CONFLICT(id) DO UPDATE SET endpoint = ?2, days = ?3, updated = ?4')
+    .bind(id, endpoint, JSON.stringify(days), new Date().toISOString().slice(0, 10)).run();
+  return json({ ok: true }, 200, cors);
+}
+async function pushUnsubscribe(request, env, cors) {
+  let b; try { b = JSON.parse((await request.text()).slice(0, 1024)); } catch { return json({ error: { message: 'Bad request.' } }, 400, cors); }
+  const id = String(b && b.id || '');
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return json({ error: { message: 'Bad request.' } }, 400, cors);
+  await (await pushDb(env)).prepare('DELETE FROM push_subs WHERE id = ?1').bind(id).run();
+  return json({ ok: true }, 200, cors);
+}
+async function vapidAuth(env, endpoint) {
+  const { pub, priv } = await vapidKeys(env);
+  const aud = new URL(endpoint).origin;
+  const enc = o => b64urlEncode(new TextEncoder().encode(JSON.stringify(o)));
+  const unsigned = enc({ typ: 'JWT', alg: 'ES256' }) + '.' + enc({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'https://kwapo.app' });
+  const key = await crypto.subtle.importKey('jwk', priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  // WebCrypto's ECDSA signature is already the raw r||s form JWT wants.
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(unsigned));
+  return `vapid t=${unsigned}.${b64urlEncode(sig)}, k=${pub}`;
+}
+async function sendDueReminders(env) {
+  const db = await pushDb(env);
+  const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);   // Lagos is UTC+1
+  const rows = (await db.prepare("SELECT id, endpoint FROM push_subs WHERE days LIKE ?1 AND (sent IS NULL OR sent <> ?2)").bind(`%"${today}"%`, today).all()).results || [];
+  let sent = 0, gone = 0;
+  for (const r of rows) {
+    try {
+      const res = await fetch(r.endpoint, { method: 'POST', headers: { Authorization: await vapidAuth(env, r.endpoint), TTL: '43200', Urgency: 'normal', 'Content-Length': '0' } });
+      if (res.status === 404 || res.status === 410) { await db.prepare('DELETE FROM push_subs WHERE id = ?1').bind(r.id).run(); gone++; continue; }
+      if (res.ok) { await db.prepare('UPDATE push_subs SET sent = ?2 WHERE id = ?1').bind(r.id, today).run(); sent++; }
+      else console.warn('push refused', res.status, await res.text());
+    } catch (e) { console.warn('push failed', e && e.message); }
+  }
+  // Phones that haven't checked in for 120 days have most likely gone.
+  const old = new Date(Date.now() - 120 * 86400e3).toISOString().slice(0, 10);
+  await db.prepare('DELETE FROM push_subs WHERE updated < ?1').bind(old).run();
+  console.log(JSON.stringify({ kind: 'apowo-reminders', day: today, due: rows.length, sent, gone }));
+}
 
 // ── AI ─────────────────────────────────────────────────────────────────────
 async function gemini(request, env, ctx, cors, model) {
@@ -187,9 +289,9 @@ async function dailyAllowance(env, ctx, who, signedIn) {
   const total = Number(env.DAILY_TOTAL || 0);
   const day = new Date().toISOString().slice(0, 10);
   const mine = signedIn
-    ? `You've used today's ${cap} AI requests. They reset at midnight UTC, or add your own free Gemini key under Keys….`
-    : `Today's AI allowance for signed-out use is used up. Sign in for more, or add your own free Gemini key under Keys….`;
-  const everyone = `kwapo's AI has reached today's limit for everyone. It resets at midnight UTC, or add your own free Gemini key under Keys….`;
+    ? `You've used today's ${cap} AI requests. They reset at midnight UTC, or add your own free Gemini key in Settings → General → Advanced.`
+    : `Today's AI allowance for signed-out use is used up. Sign in for more, or add your own free Gemini key in Settings → General → Advanced.`;
+  const everyone = `kwapo's AI has reached today's limit for everyone. It resets at midnight UTC, or add your own free Gemini key in Settings → General → Advanced.`;
 
   if (env.USAGE) {
     try {

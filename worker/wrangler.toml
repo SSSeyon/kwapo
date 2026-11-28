@@ -6,6 +6,10 @@ compatibility_date = "2026-10-01"
 
 routes = [{ pattern = "api.kwapo.app", custom_domain = true }, { pattern = "api.apowo.app", custom_domain = true }]
 
+# Bill reminders (v4.12): 8:00 in Lagos every day.
+[triggers]
+crons = ["0 7 * * *"]
+
 [observability]
 enabled = true          # keeps the crash reports in Workers Logs
 

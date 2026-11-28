@@ -34,21 +34,17 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,300..800&display=swap" rel="stylesheet">
 <!-- defer: download in parallel without blocking the first paint; deferred
      scripts still run in document order (these, then the app scripts at the
      end of <body>). integrity: the browser refuses a file whose bytes change.
-     The spreadsheet library and the Sankey plugin load on first use (_LIBS in app.js). -->
+     The spreadsheet library, the Sankey plugin and Firebase (only for people who
+     sign in) load on first use (_LIBS in app.js). -->
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
-<script defer src="https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js" integrity="sha384-aUtWR1iCiOCHS8pn1nKNXMZm3I/eDrV63IXWXgE+mHHqJfYTWYV+jGk0sCXz57+U" crossorigin="anonymous"></script>
-<script defer src="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore-compat.js" integrity="sha384-jxdN9nS+cvQavyzo/bNcMoHfxvk0kWtPAfPDRq3EQ/wvbCVLNheaVIphKWMD4/g0" crossorigin="anonymous"></script>
-<script defer src="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js" integrity="sha384-ZRqyA8Xkw0A6FmVya9A0Werzt9yjKKAp2TCzqVJjHK1O3oyb0z9jMxpkWPVoFtUm" crossorigin="anonymous"></script>
-<link rel="stylesheet" href="styles.css?v=4.11.0">
+<link rel="stylesheet" href="styles.css?v=4.12.0">
 </head>
 <body>
-<script src="boot.js?v=4.11.0"></script>
+<script src="boot.js?v=4.12.0"></script>
 <div id="ptr-indicator"><span class="ptr-arrow" id="ptr-arrow">↓</span><span class="ptr-label" id="ptr-label">Pull to refresh</span></div>
 <div id="sw-update-banner"><span id="sw-update-msg">A new version is available</span><button onclick="forceHardRefresh()">Update now</button><button class="sw-dismiss" onclick="this.parentElement.style.display='none'">Later</button></div>
 <div class="offl" id="offl">⚡ Offline — showing cached data</div>
@@ -62,7 +58,6 @@
       <div class="sync-dot" id="sync-dot"></div>
       <span class="sync-lbl" id="sync-lbl">—</span>
       <span id="oq-badge" style="display:none;margin-left:4px;font-size:0.6875rem;color:var(--gold);font-family:var(--mono)"></span>
-      <span class="ver-lbl" style="margin-left:3px;cursor:pointer" onclick="forceHardRefresh()" title="Tap to hard refresh">v4.11.0</span>
     </div>
     <button class="notif-btn" id="notif-btn" onclick="toggleNotifPanel()" aria-label="Alerts">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -97,6 +92,10 @@
   <div class="stale-bar" id="stale-bar" style="display:none">◷ Cached data from <span id="stale-time"></span> — syncing…</div>
   <!-- Getting started checklist (new users only; dismissible) -->
   <div id="dash-getstarted"></div>
+  <!-- Backup reminder for people without an account (v4.12) -->
+  <div id="dash-backup"></div>
+  <!-- One insight from the analytics (v4.12) -->
+  <div id="dash-insight"></div>
   <!-- Month in review (first days of a month; dismissible) -->
   <div id="dash-review"></div>
   <!-- Smart alerts (predictive spend + recurring) -->
@@ -125,7 +124,7 @@
       <option value="NGN">₦ NGN</option>
       <option value="USD">$ USD</option>
       <option value="GBP">£ GBP</option>
-      <option value="NATIVE">◈ Effective</option>
+      <option value="NATIVE">◈ Original</option>
     </select>
   </div>
   <!-- REORDERABLE DASHBOARD CARDS -->
@@ -170,7 +169,7 @@
             <span style="font-size:0.68rem;color:var(--text2)" id="dash-month-label"></span>
           </div>
           <div style="display:flex;align-items:center;gap:16px">
-            <span class="sh-link" onclick="event.stopPropagation();drillDown('budget')" style="font-size:0.6875rem">Details ›</span>
+            <span class="sh-link" onclick="event.stopPropagation();openBudgetEditor()" style="font-size:0.6875rem">Edit budget ›</span>
             <span class="chevron"><svg width="20" height="12" viewBox="0 0 20 12" fill="none"><polyline points="2,2 10,10 18,2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </div>
         </div>
@@ -263,13 +262,13 @@
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
     <div class="pg-title" style="margin-bottom:0" id="exp-page-title">Expenses</div>
     <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Effective</option>
+      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
     </select>
   </div>
   <div class="tabs" style="margin-bottom:8px">
     <button class="tab active" id="exp-tab-btn" onclick="switchExpTab('expenses',this)">Expenses</button>
     <button class="tab" id="inc-tab-btn" onclick="switchExpTab('income',this)">Income</button>
-    <button class="tab" id="special-tab-btn" onclick="switchExpTab('special',this)">Special Budget</button>
+    <button class="tab" id="xfr-tab-btn" onclick="switchExpTab('transfers',this)">Transfers</button>
   </div>
   <div class="mrow" id="exp-months" style="margin-bottom:8px"></div>
   </div>
@@ -293,7 +292,7 @@
     <div id="inc-interest"></div>
     <div id="inc-list"></div>
   </div>
-  <div id="special-pane" style="display:none"></div>
+  <div id="xfr-pane" style="display:none"></div>
 </div>
 
 <!-- FILTER DRAWER -->
@@ -314,15 +313,15 @@
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
     <div class="pg-title" style="margin-bottom:0">Accounts</div>
     <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Effective</option>
+      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
     </select>
   </div>
   <div class="pg-sticky">
   <div class="tabs">
     <button class="tab active" onclick="acctTab('cash',this)">Cash</button>
     <button class="tab" onclick="acctTab('invest',this)">Investments</button>
-    <button class="tab" onclick="acctTab('debtors',this)">Debtors</button>
-    <button class="tab" onclick="acctTab('loans',this)">Loans</button>
+    <button class="tab" onclick="acctTab('debtors',this)">Owed to me</button>
+    <button class="tab" onclick="acctTab('loans',this)">I owe</button>
   </div>
   <div class="mrow" id="cash-months" style="margin-bottom:6px"></div>
   </div>
@@ -388,13 +387,13 @@
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
     <div class="pg-title" style="margin-bottom:0">AI/Analytics</div>
     <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Effective</option>
+      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
     </select>
   </div>
   <div class="tabs" style="margin-bottom:6px">
     <button class="tab active" id="proj-tab-ai" onclick="projTab('ai',this)">AI ✦</button>
     <button class="tab" onclick="projTab('insights',this)">Insights</button>
-    <button class="tab" onclick="projTab('treasury',this)">Treasury</button>
+    <button class="tab" onclick="projTab('treasury',this)">Cash flow</button>
     <button class="tab" onclick="projTab('history',this)">History</button>
   </div>
   </div>
@@ -411,11 +410,11 @@
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
     <div class="pg-title" style="margin-bottom:0">Settings</div>
     <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Effective</option>
+      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
     </select>
   </div>
   <div class="tabs" style="margin-bottom:6px">
-    <button class="tab active" onclick="settTab('data',this)">Data</button>
+    <button class="tab active" onclick="settTab('data',this)">General</button>
     <button class="tab" onclick="settTab('budget',this)">Budget</button>
     <button class="tab" onclick="settTab('export',this)">Export</button>
     <button class="tab" onclick="settTab('guide',this)">Guide</button>
@@ -431,7 +430,7 @@
 
 <nav class="bnav">
   <div class="bn active" data-pg="dashboard" onclick="navTo('dashboard')"><div class="bn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11h5v-6h4v6h5V9"/></svg></div>Home</div>
-  <div class="bn" data-pg="expenses" onclick="navTo('expenses')"><div class="bn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h12V21l-3-1.8-3 1.8-3-1.8L6 21z"/><path d="M9.5 7.5h5M9.5 11h5M9.5 14.5h3"/></svg></div>Expenses</div>
+  <div class="bn" data-pg="expenses" onclick="navTo('expenses')"><div class="bn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h12V21l-3-1.8-3 1.8-3-1.8L6 21z"/><path d="M9.5 7.5h5M9.5 11h5M9.5 14.5h3"/></svg></div>Money</div>
   <div class="bn" data-pg="accounts" onclick="navTo('accounts')"><div class="bn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 12 4l9 5.5"/><path d="M4 20.5h16"/><path d="M6.5 11v6.5M10.5 11v6.5M13.5 11v6.5M17.5 11v6.5"/></svg></div>Accounts</div>
   <div class="bn" data-pg="forecast" onclick="navTo('forecast')" style="letter-spacing:-0.01em"><div class="bn-icon">✦</div>AI/Analytics</div>
   <div class="bn" data-pg="settings" onclick="navTo('settings')"><div class="bn-icon">⚙&#xFE0E;</div>Settings</div>
@@ -498,9 +497,13 @@
     <div id="e-income-fields" style="display:none">
       <div class="gform">
         <div class="ig"><label class="ilabel">Category</label>
-          <select class="sfield" id="i-cat2"></select>
+          <select class="sfield" id="i-cat2" onchange="document.getElementById('i-cat-new-wrap').style.display=this.value==='__newinc__'?'block':'none'"></select>
         </div>
-        <div class="ig"><label class="ilabel">Bank Received Into</label><select class="sfield" id="i-bank2" onchange="updateExpAmtLabel()"></select></div>
+        <div class="ig"><label class="ilabel">Received into</label><select class="sfield" id="i-bank2" onchange="updateExpAmtLabel()"></select></div>
+      </div>
+      <div class="ig" id="i-cat-new-wrap" style="display:none">
+        <label class="ilabel" for="i-cat-new">New income category</label>
+        <input class="ifield" type="text" id="i-cat-new" placeholder="Business, Side hustle, Gift, Refund, Rent…">
       </div>
     </div>
     <!-- Transfer fields -->
@@ -596,6 +599,14 @@
   </div>
 </div>
 
+<!-- COST PLAN (a goal's itemised plan: trips and events; was "Special Budget" before v4.12) -->
+<div class="mbackdrop" id="plan-modal">
+  <div class="modal" onclick="event.stopPropagation()" style="max-height:92vh;display:flex;flex-direction:column">
+    <div class="mhdr"><div class="mtitle">Cost plan</div><button class="mclose" onclick="closePlan()" aria-label="Close">×</button></div>
+    <div id="special-pane" style="overflow-y:auto;flex:1;min-height:0"></div>
+  </div>
+</div>
+
 <!-- GOAL MODAL -->
 <div class="mbackdrop" id="goal-modal">
   <div class="modal" onclick="event.stopPropagation()">
@@ -611,6 +622,7 @@
       <div class="ig"><label class="ilabel">Saved So Far (₦)</label><input class="ifield" type="text" id="goal-current" placeholder="0"></div>
     </div>
     <div class="ig"><label class="ilabel">Target Date (optional)</label><input class="ifield" type="date" id="goal-deadline"></div>
+    <div id="goal-plan-row" class="csub" style="margin:-2px 0 10px"></div>
     <button class="btn btn-p btn-full" onclick="saveGoalFromModal()">Save Goal</button>
     <button class="btn btn-d btn-full" id="goal-delete-btn" style="margin-top:8px;display:none" onclick="deleteGoalFromModal()">Delete Goal</button>
   </div>
@@ -735,17 +747,17 @@
 <!-- DEBTOR MODAL -->
 <div class="mbackdrop" id="deb-modal">
   <div class="modal" onclick="event.stopPropagation()">
-    <div class="mhdr"><div class="mtitle" id="deb-mod-title">Add Debtor</div><button class="mclose" onclick="closeMod('deb-modal')">×</button></div>
+    <div class="mhdr"><div class="mtitle" id="deb-mod-title">Someone owes me</div><button class="mclose" onclick="closeMod('deb-modal')">×</button></div>
     <div class="ig"><label class="ilabel">Name</label><input class="ifield" type="text" id="d-name" placeholder="Who owes you"></div>
     <div class="gform">
-      <div class="ig"><label class="ilabel">Currency</label><select class="sfield" id="d-cur"><option>NGN</option><option>USD</option><option>GBP</option></select></div>
+      <div class="ig"><label class="ilabel">Currency</label><select class="sfield" id="d-cur" onchange="_debRateVis()"><option>NGN</option><option>USD</option><option>GBP</option></select></div>
       <div class="ig"><label class="ilabel">Type</label><select class="sfield" id="d-type"><option>Loan</option><option>Gift</option><option>Other</option></select></div>
     </div>
     <div class="gform">
       <div class="ig"><label class="ilabel">Amount</label><input class="ifield" type="text" id="d-amt" placeholder="0"></div>
       <div class="ig"><label class="ilabel">Paid So Far</label><input class="ifield" type="text" id="d-paid" placeholder="0"></div>
     </div>
-    <div class="ig"><label class="ilabel">Disbursed From Account</label><select class="sfield" id="d-acct"><option value="">— None / Don't deduct —</option></select></div>
+    <div class="ig"><label class="ilabel">Paid from</label><select class="sfield" id="d-acct"><option value="">— None / Don't deduct —</option></select></div>
     <div class="ig" id="d-adjust-wrap" style="display:none">
       <label style="display:flex;align-items:center;gap:6px;font-size:0.68rem;color:var(--text2);cursor:pointer">
         <input type="checkbox" id="d-adjust-cash">
@@ -753,9 +765,9 @@
       </label>
     </div>
     <div class="ig"><label class="ilabel">Date of Transaction</label><input class="ifield" type="date" id="d-date"></div>
-    <div class="ig"><label class="ilabel">Exchange Rate to ₦ (blank = default)</label><input class="ifield" type="text" id="d-rate" placeholder="e.g. 1600"></div>
+    <div class="ig" id="d-rate-wrap" style="display:none"><label class="ilabel">Exchange rate to ₦ (blank = this month's)</label><input class="ifield" type="text" id="d-rate" placeholder="e.g. 1600"></div>
     <div class="ig"><label class="ilabel">Notes</label><textarea class="ifield ta-notes" id="d-notes" rows="1" placeholder="Optional" oninput="_autoGrowTA(this)"></textarea></div>
-    <button class="btn btn-p btn-full" id="deb-save" onclick="saveDebtor()">Add Debtor</button>
+    <button class="btn btn-p btn-full" id="deb-save" onclick="saveDebtor()">Save</button>
     <input type="hidden" id="d-eid">
   </div>
 </div>
@@ -802,9 +814,9 @@
   </div>
 </div>
 
-<script defer src="vault.js?v=4.11.0"></script>
-<script defer src="account.js?v=4.11.0"></script>
-<script defer src="setup.js?v=4.11.0"></script>
-<script defer src="app.js?v=4.11.0"></script>
+<script defer src="vault.js?v=4.12.0"></script>
+<script defer src="account.js?v=4.12.0"></script>
+<script defer src="setup.js?v=4.12.0"></script>
+<script defer src="app.js?v=4.12.0"></script>
 </body>
 </html>

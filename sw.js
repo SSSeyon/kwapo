@@ -1,7 +1,7 @@
 // kwapo Service Worker
 // Stale-while-revalidate for the HTML shell (instant boot, refreshed in the
 // background); cache-first for version-queried assets, fonts and CDN libs.
-const CACHE = 'spendwise-v27';
+const CACHE = 'spendwise-v28';
 
 // Only truly-static, rarely-changing assets are pre-cached. index.html,
 // app.js and styles.css are intentionally NOT pre-cached here: index.html is
@@ -13,18 +13,14 @@ const STATIC = [
   './manifest.json',
   './favicon.svg',
   './icon-192.png',
-  'https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap',
+  'https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,300..800&display=swap',
   // Pinned (v4.7): an unversioned URL would pick up a new major version the
   // next time the offline copy is rebuilt, which could break every chart.
   'https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js',
   'https://cdn.jsdelivr.net/npm/chartjs-chart-sankey@0.12.0/dist/chartjs-chart-sankey.min.js',
-  // Loaded on first use (Excel export), pre-cached so it also works offline.
-  'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
-  'https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js',
-  'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore-compat.js',
-  'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js',
-  'https://www.gstatic.com/firebasejs/12.19.0/firebase-app-check-compat.js',
+  // v4.12: the spreadsheet library (Excel export) and Firebase (sign-in only)
+  // are no longer pre-cached: most people never need them. They are cached the
+  // first time they load (cache-first below), so they still work offline after.
 ];
 
 // Origins that must always go to the network — never cache
@@ -76,6 +72,16 @@ self.addEventListener('notificationclick', event => {
   })());
 });
 
+// ── Bill reminders (v4.12) ─────────────────────────────────────────────────
+// The kwapo API sends an empty push on a day a repeating bill is due (it knows
+// only the dates, never the bills). Show a reminder that opens the app.
+self.addEventListener('push', event => {
+  event.waitUntil(self.registration.showNotification('kwapo', {
+    body: 'A bill is due today. Open kwapo to post it or skip it.',
+    icon: './icon-192.png', badge: './icon-192.png', tag: 'kwapo-bills', renotify: false,
+    data: { url: self.registration.scope },
+  }));
+});
 // ── Install: pre-cache static assets ──────────────────────────────────────
 self.addEventListener('install', event => {
   event.waitUntil(

@@ -127,12 +127,12 @@
     const store = { ...cache };
     const S = { cashMonth: 11, cashYear: 2026, dashMonth: 11, dashYear: 2026, cash: {} };
     const env = {
-      db: f.db, FV: f.FV, S, firebase: { firestore: { FieldPath: { documentId: () => '__id__' } } },
+      db: f.db, FV: f.FV, S, VAULT: { docIdPath: () => '__id__' },
       sid: (m, y) => `${y}-${String(m).padStart(2, '0')}`,
       CK: { cash: (m, y) => `cash_${y}_${m}` },
       cGet: k => store[k] ? JSON.parse(JSON.stringify(store[k])) : null, cSet: (k, v) => { store[k] = v; },
       _dbReady: () => true, _markCashDirty() {}, _clearCashDirty() {}, _rippleQueueAdd() {},
-      renderCashPage() {}, renderDashboard() {}, runBalanceAudit() {}, toast() {}, confirm: () => true,
+      renderCashPage() {}, renderDashboard() {}, runBalanceAudit() {}, toast() {}, askSheet: async () => true,
     };
     return { env, docs, store, S };
   }
@@ -157,6 +157,91 @@
     await B.auditFix('GTB', 60000, 10, 2026);
     eq(docs['2026-11'].GTB, 90000, 'carried +10,000 (not +40,000)');
     eq('Kuda' in docs['2026-10'], false, 'stale cached fields are not written back');
+  });
+
+  // ── v4.12: names inside click handlers (S3) ─────────────────────────────
+  // Arrow-function helpers aren't found by fnSrc, so these copy the one-liners.
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const Q = load(['jsq'], {});
+  const jsAttr = s => esc(Q.jsq(s == null ? '' : s));
+  await t('jsAttr: a double quote cannot end the attribute', () => {
+    const div = document.createElement('div');
+    div.innerHTML = `<button onclick="window.__got('${jsAttr('Q" data-pwn="1')}')">x</button>`;
+    eq(div.querySelectorAll('[data-pwn]').length, 0, 'no stray attribute');
+    let got = null; window.__got = v => { got = v; };
+    div.querySelector('button').click();
+    eq(got, 'Q" data-pwn="1', 'the handler gets the exact name back');
+  });
+  await t("jsAttr: quotes, backslashes and tags round-trip", () => {
+    const div = document.createElement('div');
+    const name = `Mama's "Spot" \\ <b>`;
+    div.innerHTML = `<button onclick="window.__got('${jsAttr(name)}')">x</button>`;
+    let got = null; window.__got = v => { got = v; };
+    div.querySelector('button').click();
+    eq(got, name);
+  });
+
+  // ── v4.12: backup files are checked before restoring (S3) ───────────────
+  const BK = load(['_bkClean', '_bkRecords', '_bkMonthOk'], {});
+  await t('backup: keeps plain records, drops junk and caps long text', () => {
+    const r = BK._bkRecords([{ a: 1, s: 'x'.repeat(3000) }, 'str', null, [1, 2], { n: Infinity }]);
+    eq(r.length, 2, 'only the two objects');
+    eq(r[0].s.length, 2000, 'long text capped');
+    eq(r[1].n, 0, 'non-finite number zeroed');
+  });
+  await t('backup: prototype-polluting keys are dropped', () => {
+    const r = BK._bkRecords([JSON.parse('{"__proto__":{"x":1},"ok":2}')]);
+    eq(Object.keys(r[0]), ['ok']);
+    eq(({}).x, undefined);
+  });
+  await t('backup: month rows need a real month and year', () => {
+    eq(BK._bkMonthOk({ month: 3, year: 2026 }), true);
+    eq(BK._bkMonthOk({ month: 13, year: 2026 }), false);
+    eq(BK._bkMonthOk({ month: '3', year: '2026' }), true);
+    eq(BK._bkMonthOk({ year: 2026 }), false);
+  });
+
+  // ── v4.12: which months the AI gets in detail (S6) ──────────────────────
+  const fk = (m, y) => `${y}-${String(m).padStart(2, '0')}`;
+  const M = load(['_aiMonthsFor'], { appNow: () => new Date(2026, 10, 15), fxKey: fk });
+  const ms = q => [...M._aiMonthsFor(q)].sort();
+  await t('AI months: a question naming no month gets the last 3', () => { eq(ms('Where can I cut back?'), ['2026-09', '2026-10', '2026-11']); });
+  await t('AI months: a named month, this year or last year if it is still ahead', () => {
+    eq(ms('What did I spend on food in March?'), ['2026-03']);
+    eq(ms('How was December?'), ['2025-12']);
+    eq(ms('Compare March 2025 and March 2026'), ['2025-03', '2026-03']);
+  });
+  await t('AI months: last month, last N months, a trend', () => {
+    eq(ms('How did last month go?'), ['2026-10']);
+    eq(ms('My last 2 months'), ['2026-10', '2026-11']);
+    eq(ms('Show my spending trend').length, 6);
+  });
+
+  // ── v4.12: net worth subtracts what you owe when switched on (X16) ──────
+  const L = { S: { loans: [{ amount: 500000, repaid: 100000 }, { amount: 90000, repaid: 0, status: 'settled' }, { amtNGN: 200000, amount: 1, repaid: 50000 }] } };
+  const NW = load(['nwLoansOutstanding'], { ...L, getNWConfig: () => ({ includeLoans: true }) });
+  await t('net worth: loans outstanding counts unsettled loans only', () => {
+    eq(NW.nwLoansOutstanding(), 400000 + 150000);
+    eq(NW.nwLoansOutstanding({ includeLoans: false }), 0);
+  });
+
+  // ── v4.12: bill reminder dates (F5) ─────────────────────────────────────
+  today = '2026-11-10';
+  const RB = load(['_parseYmd', 'nextRunDate', '_billDays'], {
+    toLocalISO, todayStr: () => today, appNow: () => new Date(2026, 10, 10, 12), _ymd: ymd,
+    getRecurring: () => [
+      { type: 'expense', frequency: 'monthly', nextRun: '2026-11-25', day: 25 },
+      { type: 'income', frequency: 'monthly', nextRun: '2026-11-28', day: 28 },
+      { type: 'expense', frequency: 'weekly', nextRun: '2026-11-05', day: 5 },
+    ],
+  });
+  await t('reminder dates: bills only, next 90 days, nothing in the past', () => {
+    const d = RB._billDays();
+    eq(d.includes('2026-11-25') && d.includes('2026-12-25') && d.includes('2027-01-25'), true, 'monthly bill');
+    eq(d.includes('2026-11-28'), false, 'income is not a bill');
+    eq(d.includes('2026-11-05'), false, 'past date skipped');
+    eq(d.includes('2026-11-12'), true, 'weekly bill carries forward');
+    eq(d.every(x => x >= today && x <= '2027-02-08'), true, 'within 90 days');
   });
 
   // ── Report ──────────────────────────────────────────────────────────────

@@ -4,14 +4,19 @@
 :root{
   --bg:#0f1117;--bg1:#161b25;--bg2:#1c2333;--bg3:#212840;
   --border:#252d3d;--border2:#2e3a50;
-  --text:#e8edf5;--text2:#7d8fa8;--text3:#3d4d63;
+  /* v4.12 (U2): hint text (--text3) now reads at 4.5:1 or better on cards. */
+  --text:#e8edf5;--text2:#93a3bb;--text3:#7a8aa2;--line3:#3d4d63;
   --accent:#14b8a6;--adim:rgba(20,184,166,0.10);--ab:rgba(20,184,166,0.22);
   --red:#f87171;--rdim:rgba(248,113,113,0.12);
   --blue:#60a5fa;--bdim:rgba(96,165,250,0.10);
   --gold:#fbbf24;--gdim:rgba(251,191,36,0.10);
   --green:#4ade80;--gdim2:rgba(74,222,128,0.10);
   --r:12px;--rsm:8px;
-  --font:'Book Antiqua','Palatino Linotype',Palatino,serif;--mono:'DM Mono',monospace;
+  /* v4.12: one web font on every phone (Android has no Book Antiqua/Palatino).
+     Numbers use the same face with tabular figures, so columns still line up
+     and a zero no longer reads as a slashed O. */
+  --font:'Source Serif 4','Palatino Linotype',Palatino,Georgia,serif;--mono:'Source Serif 4',Georgia,serif;
+  --on-accent:#04201d; /* dark text on the bright teal: 6.9:1 (white was 2.5:1) */
   --hh:56px;--nh:80px;
   --shadow:0 1px 3px rgba(0,0,0,0.4),0 4px 16px rgba(0,0,0,0.25);
   --shadow-sm:0 1px 2px rgba(0,0,0,0.3);
@@ -21,18 +26,19 @@
 body.light{
   --bg:#f0f4f8;--bg1:#ffffff;--bg2:#f5f7fa;--bg3:#edf0f5;
   --border:#dde3ec;--border2:#c8d0dc;
-  --text:#1a2232;--text2:#5a6a80;--text3:#9aaabb;
-  --accent:#0d9488;--adim:rgba(13,148,136,0.10);--ab:rgba(13,148,136,0.20);
+  --text:#1a2232;--text2:#4a5a70;--text3:#5f6f84;--line3:#9aaabb;
+  --accent:#0f766e;--adim:rgba(15,118,110,0.10);--ab:rgba(15,118,110,0.20);
   --red:#ef4444;--rdim:rgba(239,68,68,0.10);
   --blue:#3b82f6;--bdim:rgba(59,130,246,0.10);
   --gold:#d97706;--gdim:rgba(217,119,6,0.10);
   --green:#16a34a;--gdim2:rgba(22,163,74,0.10);
+  --on-accent:#fff; /* white on #0f766e: 5.5:1 */
   --shadow:0 1px 3px rgba(0,0,0,0.08),0 4px 16px rgba(0,0,0,0.06);
   --shadow-sm:0 1px 2px rgba(0,0,0,0.06);
 }
 
 html,body{height:100%;overflow:hidden}
-body{font-family:var(--font);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;transition:background 0.25s,color 0.25s}
+body{font-family:var(--font);font-variant-numeric:tabular-nums lining-nums;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;transition:background 0.25s,color 0.25s}
 
 /* ── HEADER ── */
 .hdr{position:fixed;top:0;left:0;right:0;height:var(--hh);background:var(--bg1);border-bottom:1px solid var(--border);z-index:100;display:flex;align-items:center;justify-content:space-between;padding:0 18px;padding-top:env(safe-area-inset-top);box-shadow:var(--shadow-sm)}
@@ -176,7 +182,7 @@ textarea.ifield{resize:none;overflow-y:auto;max-height:200px;line-height:1.4;min
 
 /* ── BUTTONS ── */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 18px;border-radius:var(--rsm);font-family:var(--font);font-size:0.8rem;font-weight:700;cursor:pointer;border:none;transition:all 0.14s;letter-spacing:0.01em}
-.btn-p{background:var(--accent);color:#fff;box-shadow:0 2px 8px var(--adim)}.btn-p:hover{opacity:0.9;transform:translateY(-1px)}
+.btn-p{background:var(--accent);color:var(--on-accent,#fff);box-shadow:0 2px 8px var(--adim)}.btn-p:hover{opacity:0.9;transform:translateY(-1px)}
 .btn-g{background:var(--bg2);color:var(--text2);border:1px solid var(--border)}.btn-g:hover{border-color:var(--border2);color:var(--text)}
 .btn-d{background:var(--rdim);color:var(--red);border:1px solid rgba(248,113,113,0.2)}
 .btn-exp{background:var(--bdim);color:var(--blue);border:1px solid rgba(96,165,250,0.2)}
@@ -501,21 +507,7 @@ datalist option{background:var(--bg2);color:var(--text)}
 .fx-note{font-size:0.6875rem;color:var(--text3);font-family:var(--mono);margin-left:4px}
 /* ── Floating action button: quick-actions menu + drag to move ── */
 .fab{touch-action:none;user-select:none;-webkit-user-select:none}
-.fab.open{transform:rotate(45deg)}
 .fab.dragging{transform:scale(1.12);box-shadow:0 10px 28px rgba(0,0,0,0.35);transition:none;cursor:grabbing}
-#fab-scrim{position:fixed;inset:0;z-index:88;background:rgba(0,0,0,0.28);opacity:0;pointer-events:none;transition:opacity .15s}
-#fab-scrim.open{opacity:1;pointer-events:auto}
-#fab-menu{position:fixed;z-index:91;display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:none}
-#fab-menu.left{align-items:flex-start}
-#fab-menu.below{flex-direction:column-reverse}
-#fab-menu .fab-item{display:flex;align-items:center;gap:10px;background:var(--bg1);color:var(--text);border:1px solid var(--border);border-radius:24px;padding:8px 16px 8px 8px;font:inherit;font-size:0.8rem;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,0.22);cursor:pointer;opacity:0;transform:translateY(8px) scale(0.96);transition:opacity .15s,transform .15s;white-space:nowrap}
-#fab-menu.below .fab-item{transform:translateY(-8px) scale(0.96)}
-#fab-menu.open{pointer-events:auto}
-#fab-menu.open .fab-item{opacity:1;transform:none}
-#fab-menu.open .fab-item:nth-child(2){transition-delay:.03s}
-#fab-menu.open .fab-item:nth-child(3){transition-delay:.06s}
-#fab-menu .fab-ic{width:32px;height:32px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.95rem}
-#fab-menu .fab-ic-ai{background:linear-gradient(135deg,#4285f4,#9b72cb 55%,#d96570)}
 /* Voice button in the AI chat input */
 .ai-mic{flex-shrink:0;width:40px;border-radius:var(--rsm);border:1px solid var(--border);background:var(--bg2);color:var(--text);font-size:1rem;cursor:pointer}
 .ai-mic.on{background:var(--red);border-color:var(--red);color:#fff;animation:qaPulse 1.2s infinite}
@@ -619,3 +611,29 @@ datalist option{background:var(--bg2);color:var(--text)}
   .tour-hole,.tour-tap,.tour-tap:after,.tour-shake{animation:none}
   .tour-hole,.tour-tap{transition:none}
 }
+
+/* ── v4.12 ─────────────────────────────────────────────────────────────── */
+/* In-app confirm / prompt sheet (replaces the browser's own boxes) */
+.ask-ov{position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,0.45);display:flex;align-items:flex-end;justify-content:center;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+@media (min-width:600px){.ask-ov{align-items:center}}
+.ask-box{width:100%;max-width:420px;background:var(--bg1);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow);padding:18px 16px 14px;display:flex;flex-direction:column;gap:12px}
+.ask-msg{font-size:0.84rem;line-height:1.55;color:var(--text);white-space:pre-line;max-height:55vh;overflow-y:auto}
+.ask-bt{display:flex;gap:8px;justify-content:flex-end}
+.ask-bt .btn{min-width:88px}
+/* Fields Say it couldn't fill */
+.sfield.qa-need,.ifield.qa-need{border-color:var(--gold)!important;box-shadow:0 0 0 2px var(--gdim)}
+/* Buttons and FAB on the accent colour use the accessible text colour */
+.fab,.vc-mic{color:var(--on-accent)}
+/* Checkboxes and radios in the app colour, not the browser's blue (U3) */
+input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--accent)}
+/* Backup reminder and install rows */
+.bk-card{border:1px solid var(--ab);background:linear-gradient(180deg,var(--adim),transparent 80%)}
+.bk-card .bk-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+/* Insight of the day on Home (F4) */
+.ins-home{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.ins-home .ins-ic{font-size:1.2rem;line-height:1.2;flex-shrink:0}
+.ins-home .ins-t{font-size:0.78rem;line-height:1.5;color:var(--text)}
+.ins-home .ins-s{font-size:0.6875rem;color:var(--text2);margin-top:2px}
+/* Settings group headings (X12) */
+.sett-grp{font-size:0.6875rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--text2);margin:18px 2px 0}
+.sett-grp:first-child{margin-top:4px}

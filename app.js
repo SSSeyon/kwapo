@@ -48,6 +48,17 @@ var _LIBS={
   appcheck:{src:'https://www.gstatic.com/firebasejs/12.19.0/firebase-app-check-compat.js',
         sri:'sha384-B/AP4FGRp30uqxiGDJ1XO7TvHcPxaZEPR798W+ASc3xztnppTUQe2E0ThTTM2+FH',
         ok:()=>typeof firebase!=='undefined'&&typeof firebase.appCheck==='function'},
+  // Firebase (v4.12): loaded only on devices that have signed in, or when
+  // someone opens Sign in / Create account. See _ensureFirebase().
+  fbapp:{src:'https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js',
+        sri:'sha384-aUtWR1iCiOCHS8pn1nKNXMZm3I/eDrV63IXWXgE+mHHqJfYTWYV+jGk0sCXz57+U',
+        ok:()=>typeof firebase!=='undefined'&&typeof firebase.initializeApp==='function'},
+  fbstore:{src:'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore-compat.js',
+        sri:'sha384-jxdN9nS+cvQavyzo/bNcMoHfxvk0kWtPAfPDRq3EQ/wvbCVLNheaVIphKWMD4/g0',
+        ok:()=>typeof firebase!=='undefined'&&typeof firebase.firestore==='function'},
+  fbauth:{src:'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js',
+        sri:'sha384-ZRqyA8Xkw0A6FmVya9A0Werzt9yjKKAp2TCzqVJjHK1O3oyb0z9jMxpkWPVoFtUm',
+        ok:()=>typeof firebase!=='undefined'&&typeof firebase.auth==='function'},
 };
 var _libPending={};
 function _libLoaded(name){return _LIBS[name].ok();}
@@ -421,6 +432,9 @@ function _logoFallbackPlatform(el,color,size){
 function bankLogoEl(name,size=20){
   const file=getCashLogos()[name]||(typeof catalogLogo==='function'?catalogLogo('bank',name):'');
   const initials=name.slice(0,2).toUpperCase();
+  // X17: catalogue entries with an icon (Cash, USD Cash → 💵) show it, as in onboarding.
+  const ce=!file&&typeof LOGO_CATALOG!=='undefined'?(LOGO_CATALOG.bank||[]).find(x=>x.name.toLowerCase()===String(name).toLowerCase()&&x.icon):null;
+  if(ce) return `<div style="width:${size}px;height:${size}px;border-radius:4px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:${Math.round(size*0.7)}px;flex-shrink:0" aria-hidden="true">${ce.icon}</div>`;
   if(!file) return `<div style="width:${size}px;height:${size}px;border-radius:4px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:${Math.round(size*0.45)}px;font-weight:700;color:var(--text2);flex-shrink:0">${esc(initials)}</div>`;
   const url=logoUrl(file);
   return `<img src="${esc(url)}" alt="" width="${size}" height="${size}" style="border-radius:4px;object-fit:contain;background:#fff;flex-shrink:0" onerror="_logoFallbackBank(this,'${esc(jsq(name))}',${size})">`;
@@ -430,7 +444,7 @@ function platformLogoEl(key,color,size=20){
   const file=plat?.logo||(plat&&typeof catalogLogo==='function'?catalogLogo('platform',plat.label):'');
   if(!file) return `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};opacity:0.85;flex-shrink:0"></div>`;
   const url=logoUrl(file);
-  return `<img src="${esc(url)}" alt="" width="${size}" height="${size}" style="border-radius:50%;object-fit:contain;background:#fff;flex-shrink:0" onerror="_logoFallbackPlatform(this,'${color}',${size})">`;
+  return `<img src="${esc(url)}" alt="" width="${size}" height="${size}" style="border-radius:50%;object-fit:contain;background:#fff;flex-shrink:0" onerror="_logoFallbackPlatform(this,'${jsAttr(color)}',${size})">`;
 }
 
 
@@ -483,7 +497,7 @@ function invOptsWithBal(){
     const subs=getSubsForPlatform(p.key);
     const total=subs.reduce((s,sb)=>s+(sb.principal||0),0);
     const balStr=total?`  (${fN(Math.round(total))})`:'';
-    return`<option value="${p.key}">${esc(p.label)}${balStr} (${p.currency})</option>`;
+    return`<option value="${esc(p.key)}">${esc(p.label)}${balStr} (${p.currency})</option>`;
   }).join('');
 }
 
@@ -530,7 +544,10 @@ function getNWConfig(){
     includeInvestments:true,
     includeCash:true,
     includeDebtors:true,
-    includeLoans:false, // liabilities are opt-in — see nwLoansOutstanding()
+    // X16 (v4.12): what you owe is subtracted by default for people who joined
+    // from v4.12 on (their profile has firstMonth); earlier accounts keep the old
+    // default, so their net worth doesn't change under them. See nwLoansOutstanding().
+    includeLoans:(()=>{try{return !!(getProfile()||{}).firstMonth;}catch(e){return false;}})(),
     cashAccounts:getCashAccounts(), // all accounts by default
   };
 }
@@ -705,6 +722,23 @@ function migrateToSubs(pKey){
   return [sub];
 }
 
+// Opening value of a platform (onboarding, v4.12), in the platform's own
+// currency. Becomes the first investment's principal and this month's figure.
+async function setPlatformOpening(pKey,value){
+  const p=getPlatforms().find(x=>x.key===pKey);if(!p||!(value>0))return;
+  const m=S.cashMonth||S.expMonth,y=S.cashYear||S.expYear;
+  const fx=getFxRates(m,y);
+  const ngn=Math.round(p.currency==='USD'?value*(fx.USD||1600):p.currency==='GBP'?value*(fx.GBP||2000):value);
+  const meta=getInvPlatformMeta(pKey);
+  const subs=getSubsForPlatform(pKey);
+  const sub=subs[0]||{id:pKey+'_sub_1',label:'Investment 1',assetClass:meta.assetClass||'equity',rate:'',compoundType:'daily_accrual',startDate:todayStr(),maturityDate:''};
+  saveSubsForPlatform(pKey,[{...sub,principal:ngn},...subs.slice(1)]);
+  const total=ngn+subs.slice(1).reduce((s,x)=>s+(Number(x.principal)||0),0);
+  const inv={...(cGet(CK.inv(m,y))||S.investments||{}),month:m,year:y,[pKey]:total};
+  S.investments=inv;cSet(CK.inv(m,y),inv);
+  if(db){try{await db.collection('investments').doc(sid(m,y)).set(inv,{merge:true});}catch(e){console.warn('opening investment write failed',e);}}
+}
+
 function addPlatform(label,currency,color,logoFile){
   label=label.trim();if(!label) return toast('Enter a platform name');
   const key=label.replace(/\s+/g,'_').replace(/[^a-zA-Z0-9_]/g,'');
@@ -723,8 +757,8 @@ function updatePlatLogo(key,filename){
   // Update every visible thumbnail for this platform immediately without re-rendering.
   document.querySelectorAll('[id^="inv-logo-th-'+key+'"]').forEach(th=>{th.innerHTML=platformLogoEl(key,p.color,26);});
 }
-function removePlatform(key){
-  if(!confirm('Remove this investment platform? Its balance data will remain in history.')) return;
+async function removePlatform(key){
+  if(!await askSheet('Remove this investment platform? Its balance data will remain in history.')) return;
   const plats=getPlatforms().filter(p=>p.key!==key);
   savePlatforms(plats);PLATFORMS=plats;
   toast('Platform removed');renderInvestments();renderDashboard();
@@ -871,6 +905,83 @@ function saveRecurring(list){
   if(db)db.collection('appConfig').doc('recurring')
     .set({list,updatedAt:FV.serverTimestamp()},{merge:true})
     .catch(e=>console.warn('recurring sync failed',e));
+  try{_pushSync();}catch(e){}
+}
+
+// ── Bill reminders as phone notifications (F5, v4.12) ──
+// Turning them on subscribes this device for Web Push through the kwapo API
+// and sends it only the DATES bills fall due over the next 90 days (no names,
+// no amounts). At 8:00 on such a day the API sends an empty push and the
+// service worker shows "A bill is due today". iPhone needs kwapo installed on
+// the Home Screen (iOS 16.4+) for this to work.
+const PUSH_ON_LS='sw3_push_on',PUSH_ID_LS='sw3_push_id',PUSH_SYNC_LS='sw3_push_synced';
+function _pushSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;}
+function _pushOn(){try{return localStorage.getItem(PUSH_ON_LS)==='1';}catch(e){return false;}}
+function _pushId(){
+  let id='';try{id=localStorage.getItem(PUSH_ID_LS)||'';}catch(e){}
+  if(!id){const a=crypto.getRandomValues(new Uint8Array(18));id=btoa(String.fromCharCode(...a)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');try{localStorage.setItem(PUSH_ID_LS,id);}catch(e){}}
+  return id;
+}
+function _b64uToBytes(s){s=s.replace(/-/g,'+').replace(/_/g,'/');const b=atob(s+'='.repeat((4-s.length%4)%4));return Uint8Array.from(b,c=>c.charCodeAt(0));}
+// Due dates of repeating bills (not income) in the next 90 days.
+function _billDays(){
+  const out=new Set(),end=new Date(appNow().getTime()+90*864e5),endS=_ymd(end.getFullYear(),end.getMonth()+1,end.getDate()),today=todayStr();
+  getRecurring().filter(r=>r.type!=='income'&&r.nextRun).forEach(r=>{
+    let d=String(r.nextRun).slice(0,10),n=0;
+    while(d&&d<=endS&&n++<60){if(d>=today)out.add(d);const nx=nextRunDate(r.frequency,d,r.day);if(!nx||nx<=d)break;d=nx;}
+  });
+  return [...out].sort();
+}
+function renderReminderPref(){
+  if(!_pushSupported())return '';
+  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent||'');
+  return `<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;cursor:pointer">
+    <span><span class="ilabel" style="margin:0;display:block">Bill reminders</span><span style="font-size:0.6875rem;color:var(--text2)">A notification at 8:00 on the day a repeating bill is due, even when kwapo is closed.${ios?' On iPhone, install kwapo on your Home Screen first.':''}</span></span>
+    <input type="checkbox" ${_pushOn()?'checked':''} onchange="reminderToggle(this.checked)" aria-label="Bill reminders">
+  </label>`;
+}
+async function reminderToggle(on){
+  try{
+    if(on){
+      if(await Notification.requestPermission()!=='granted'){toast('Notifications are blocked for kwapo. Allow them in your browser settings.');renderSettData();return;}
+      const kr=await fetch(AI_PROXY+'/push/key');
+      if(!kr.ok)throw new Error('no key');
+      const {key}=await kr.json();
+      const reg=await navigator.serviceWorker.ready;
+      let sub=await reg.pushManager.getSubscription();
+      if(sub&&sub.options&&sub.options.applicationServerKey){
+        const cur=new Uint8Array(sub.options.applicationServerKey),want=_b64uToBytes(key);
+        if(cur.length!==want.length||cur.some((b,i)=>b!==want[i])){await sub.unsubscribe();sub=null;}
+      }
+      if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:_b64uToBytes(key)});
+      try{localStorage.setItem(PUSH_ON_LS,'1');}catch(e){}
+      await _pushSync(true,sub);
+      toast(_billDays().length?'Bill reminders are on':'Bill reminders are on. Add a repeating bill to get one.');
+    }else{
+      try{localStorage.removeItem(PUSH_ON_LS);}catch(e){}
+      try{const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();if(sub)await sub.unsubscribe();}catch(e){}
+      fetch(AI_PROXY+'/push/unsubscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:_pushId()})}).catch(()=>{});
+      toast('Bill reminders are off');
+    }
+  }catch(e){
+    console.warn('reminders',e);
+    try{localStorage.removeItem(PUSH_ON_LS);}catch(_){}
+    toast("Couldn't turn on bill reminders right now. Try again later.");
+  }
+  try{renderSettData();}catch(e){}
+}
+// Tell the API the current due dates (on change, and at most daily otherwise).
+async function _pushSync(force,sub){
+  if(!_pushOn()||!_pushSupported())return;
+  let last='';try{last=localStorage.getItem(PUSH_SYNC_LS)||'';}catch(e){}
+  const days=_billDays(),sig=todayStr()+'|'+days.join(',');
+  if(!force&&last===sig)return;
+  try{
+    if(!sub){const reg=await navigator.serviceWorker.ready;sub=await reg.pushManager.getSubscription();}
+    if(!sub)return;
+    const r=await fetch(AI_PROXY+'/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:_pushId(),endpoint:sub.endpoint,days})});
+    if(r.ok){try{localStorage.setItem(PUSH_SYNC_LS,sig);}catch(e){}}
+  }catch(e){console.warn('reminder dates not sent yet',e);}
 }
 async function loadRecurring(){
   if(!db) return;
@@ -996,9 +1107,9 @@ async function _confirmRecurPost(){
   if(document.getElementById('recur-modal')?.classList.contains('open'))openRecurModal();
 }
 // Move to the next date without posting (e.g. a bill that was waived).
-function skipRecurring(id){
+async function skipRecurring(id){
   const l=getRecurring();const r=l.find(x=>x.id===id);if(!r)return;
-  if(!confirm(`Skip "${r.payee}" on ${fmtDate(r.nextRun)}? Nothing is recorded; the next one is ${fmtDate(nextRunDate(r.frequency,r.nextRun,r.day))}.`))return;
+  if(!await askSheet(`Skip "${r.payee}" on ${fmtDate(r.nextRun)}? Nothing is recorded; the next one is ${fmtDate(nextRunDate(r.frequency,r.nextRun,r.day))}.`))return;
   r.nextRun=nextRunDate(r.frequency,r.nextRun,r.day);
   saveRecurring(l);renderRecurringCard();renderDashAlerts();
   if(document.getElementById('recur-modal')?.classList.contains('open'))openRecurModal();
@@ -1031,9 +1142,9 @@ function toggleRecurAuto(id,on){
   toast(on?'Will post automatically when due':'Will wait for you to post it');
   if(on)runAutoRecurring();
 }
-function editRecurringAmount(id){
+async function editRecurringAmount(id){
   const l=getRecurring();const r=l.find(x=>x.id===id);if(!r)return;
-  const v=prompt(`New amount for "${r.payee}"`,String(r.amount));if(v===null)return;
+  const v=await askPrompt(`New amount for "${r.payee}"`,String(r.amount));if(v===null)return;
   const a=parseFloat(_evalExpr(v));if(!(a>0)){toast('Enter a valid amount');return;}
   r.amount=a;saveRecurring(l);openRecurModal();renderRecurringCard();
 }
@@ -1042,7 +1153,14 @@ function renderRecurringCard(){
   const card=document.getElementById('dash-recurring-card');
   const list=document.getElementById('dash-recurring-list');
   if(!card||!list)return;
-  if(!due.length){card.style.display='none';return;}
+  // X11 (v4.12): with no repeating bills yet, offer to add one (it used to be
+  // only in Settings). Once some exist, the card shows only when one is due.
+  if(!due.length){
+    if(getRecurring().length){card.style.display='none';return;}
+    card.style.display='block';
+    list.innerHTML=`<div class="csub" style="padding:4px 0">Rent, data, DSTV, salary… add what repeats and kwapo reminds you when it's due.</div><button class="btn btn-g btn-sm" style="margin-top:6px" onclick="addRepeatingBill()">+ Add a repeating bill</button>`;
+    return;
+  }
   card.style.display='block';
   // Overdue first (oldest first), then the rest by due date.
   const today=todayStr();
@@ -1058,25 +1176,32 @@ function renderRecurringCard(){
     return`<div class="txi" style="cursor:pointer${late?';box-shadow:inset 3px 0 0 var(--red);padding-left:8px':''}" onclick="${r.auto?'openRecurModal()':`postRecurring('${esc(jsq(r.id))}')`}"><div><div class="txi-cat">${esc(r.payee)}</div><div class="txi-meta">${r.type==='income'?'Income':'Expense'} · ${esc(r.frequency)} · ${when}</div></div><div style="display:flex;align-items:center;gap:8px"><span class="badge ${r.type==='income'?'bg':'br'}">${r.type==='income'?'+':'-'}${isUSDCashAccount(r.bank)?'$'+r.amount:fC(r.amount)}</span>${act}</div></div>`;
   }).join('');
 }
+// A repeating bill is an expense with "Repeats" set: open the form there.
+function addRepeatingBill(){
+  closeMod('recur-modal');openExpModal('expense');
+  const r=document.getElementById('e-recur');if(r&&!r.value){const o=[...r.options].find(x=>x.value==='monthly');if(o){r.value='monthly';try{updateRecurDesc();}catch(e){}}}
+  _qaStatus('Fill in the bill and check how often it repeats, then save.','qa-ok');
+  setTimeout(()=>r&&r.scrollIntoView({block:'center',behavior:'smooth'}),250);
+}
 function openRecurModal(){
   const list=_ensureRecurIds();
   document.getElementById('recur-list').innerHTML=list.length?list.map(r=>`
     <div class="dc" style="margin-bottom:8px">
       <div class="dc-top"><div><div class="dc-name">${esc(r.payee)}</div><div class="dc-sub">${r.frequency} · ${esc(r.category||r.incCat||'')}${r.bank?' · '+esc(r.bank):''} · Next: ${fmtDate(r.nextRun)||'—'}</div></div>
-        <button class="txi-del" onclick="deleteRecurring('${r.id}')">×</button>
+        <button class="txi-del" onclick="deleteRecurring('${jsAttr(r.id)}')">×</button>
       </div>
       <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
         <span class="badge ${r.type==='income'?'bg':'br'}">${r.type}</span>
-        <span style="font-family:var(--mono);font-size:0.78rem;cursor:pointer" onclick="editRecurringAmount('${r.id}')" title="Change the amount">${fN(r.amount)} ✎</span>
-        <label style="margin-left:auto;display:flex;align-items:center;gap:5px;font-size:0.6875rem;color:var(--text2);cursor:pointer"><input type="checkbox" ${r.auto?'checked':''} onchange="toggleRecurAuto('${r.id}',this.checked)"> Post automatically</label>
+        <span style="font-family:var(--mono);font-size:0.78rem;cursor:pointer" onclick="editRecurringAmount('${jsAttr(r.id)}')" title="Change the amount">${fN(r.amount)} ✎</span>
+        <label style="margin-left:auto;display:flex;align-items:center;gap:5px;font-size:0.6875rem;color:var(--text2);cursor:pointer"><input type="checkbox" ${r.auto?'checked':''} onchange="toggleRecurAuto('${jsAttr(r.id)}',this.checked)"> Post automatically</label>
       </div>
-      ${isDueThisMonth(r.nextRun)?`<div style="display:flex;gap:8px;margin-top:8px">${r.auto?'':`<button class="btn btn-p btn-sm" style="flex:1" onclick="postRecurring('${r.id}')">Post now</button>`}<button class="btn btn-g btn-sm" style="flex:1" onclick="skipRecurring('${r.id}')">Skip this one</button></div>`:''}
-    </div>`).join(''):'<div class="empty"><div class="empty-i">◷</div>No recurring transactions yet.<br>Choose "Repeats" when you add an expense or income.</div>';
+      ${isDueThisMonth(r.nextRun)?`<div style="display:flex;gap:8px;margin-top:8px">${r.auto?'':`<button class="btn btn-p btn-sm" style="flex:1" onclick="postRecurring('${jsAttr(r.id)}')">Post now</button>`}<button class="btn btn-g btn-sm" style="flex:1" onclick="skipRecurring('${jsAttr(r.id)}')">Skip this one</button></div>`:''}
+    </div>`).join(''):'<div class="empty"><div class="empty-i">◷</div>No repeating bills yet.<br>Choose "Repeats" when you add an expense or income.<div style="margin-top:10px"><button class="btn btn-p btn-sm" onclick="addRepeatingBill()">+ Add a repeating bill</button></div></div>';
   openMod('recur-modal');
 }
-function deleteRecurring(id){
+async function deleteRecurring(id){
   const l=getRecurring();const r=l.find(x=>x.id===id);if(!r)return;
-  if(!confirm(`Stop repeating "${r.payee}"? Entries already posted stay.`))return;
+  if(!await askSheet(`Stop repeating "${r.payee}"? Entries already posted stay.`))return;
   saveRecurring(l.filter(x=>x.id!==id));openRecurModal();renderRecurringCard();
 }
 // v4.7: Fixed Bills became recurring items (not posted automatically, no
@@ -1121,8 +1246,13 @@ function renderGoalsCard(){
   const list=document.getElementById('dash-goals-list');
   if(!card||!list)return;
   const goals=getGoals();
-  if(!goals.length){card.style.display='none';return;}
+  // X11 (v4.12): always on Home, with a way in, instead of hidden in Settings.
   card.style.display='block';
+  if(!goals.length){
+    list.innerHTML=`<div class="csub" style="padding:4px 0 2px">Saving for something? Set a goal and track it here.</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn btn-g btn-sm" onclick="openGoalModal()">🎯 Savings goal</button><button class="btn btn-g btn-sm" onclick="newPlan('travel')">✈️ Plan a trip</button><button class="btn btn-g btn-sm" onclick="newPlan('event')">🎉 Plan an event</button></div>`;
+    return;
+  }
   const cur=S.dashCurrency,m=S.dashMonth||S.expMonth,y=S.dashYear||S.expYear;
   list.innerHTML=goals.map((g,i)=>{
     const pct=g.target>0?Math.min(100,Math.round((g.current||0)/g.target*100)):0;
@@ -1134,7 +1264,7 @@ function renderGoalsCard(){
       </div>
       <div class="prog"><div class="pf ${done?'ok':pct>=50?'ok':'warn'}" style="width:${pct}%"></div></div>
       <div style="display:flex;justify-content:space-between;margin-top:2px">
-        <span style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono)">${pct}%</span>
+        <span style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono)">${pct}%${g.planId?` · <span class="sh-link" onclick="event.stopPropagation();openPlan('${jsAttr(g.planId)}')">Cost plan ›</span>`:''}</span>
         ${g.deadline?`<span style="font-size:0.6875rem;color:var(--text3)">by ${fmtDate(g.deadline)}</span>`:''}
       </div>
     </div>`;
@@ -1151,6 +1281,11 @@ function openGoalModal(idx){
   document.getElementById('goal-current').value=g?.current||'';
   document.getElementById('goal-deadline').value=g?.deadline||'';
   document.getElementById('goal-delete-btn').style.display=g?'block':'none';
+  const pr=document.getElementById('goal-plan-row');
+  if(pr)pr.innerHTML=g&&g.planId&&_sbById(g.planId)
+    ?`The target comes from its cost plan. <span class="sh-link" onclick="closeMod('goal-modal');openPlan('${jsAttr(g.planId)}')">Open the plan ›</span>`
+    :g?`Going somewhere or planning an event? <span class="sh-link" onclick="closeMod('goal-modal');newPlan('event','${jsAttr(g.id)}')">Plan the costs item by item ›</span>`
+    :`Planning a trip or an event? <span class="sh-link" onclick="closeMod('goal-modal');newPlan('travel')">Plan a trip ›</span> · <span class="sh-link" onclick="closeMod('goal-modal');newPlan('event')">Plan an event ›</span>`;
   openMod('goal-modal');
   setTimeout(()=>{initNumInputs(document.getElementById('goal-modal'));},0);
 }
@@ -1169,10 +1304,17 @@ function saveGoalFromModal(){
   closeMod('goal-modal');toast(_goalEditIdx!=null?'Goal updated':'Goal added');
   renderGoalsCard();renderSettData();
 }
-function deleteGoalFromModal(){
+async function deleteGoalFromModal(){
   if(_goalEditIdx==null)return;
-  if(!confirm('Delete this goal?'))return;
-  const list=getGoals();list.splice(_goalEditIdx,1);saveGoals(list);
+  const list=getGoals(),g=list[_goalEditIdx];
+  const plan=g&&g.planId?_sbById(g.planId):null;
+  if(!await askSheet(plan?'Delete this goal and its cost plan?':'Delete this goal?',{ok:'Delete',danger:true}))return;
+  if(plan){
+    const l=_sbList(),i=l.findIndex(x=>x.id===plan.id);if(i>=0)l.splice(i,1);
+    _sbSaveCache();
+    if(db)db.collection('specialBudgets').doc(plan.id).delete().catch(e=>console.warn('plan delete failed',e));
+  }
+  list.splice(_goalEditIdx,1);saveGoals(list);
   closeMod('goal-modal');toast('Goal deleted');
   renderGoalsCard();renderSettData();
 }
@@ -1317,6 +1459,14 @@ function loadFromCache(){
 // ══════════════════════════════════════════════════════════════════════════
 const sid=(m,y)=>`${y}-${String(m).padStart(2,'0')}`;
 const fxKey=(m,y)=>`${y}-${String(m).padStart(2,'0')}`;
+// Earliest month this person has anything in ('YYYY-MM').
+function _firstDataMonth(){
+  let first=fxKey(appNow().getMonth()+1,appNow().getFullYear());
+  try{const p=getProfile()||{};if(p.firstMonth&&p.firstMonth<first)first=p.firstMonth;}catch(e){}
+  try{getHistory().forEach(h=>{if(h.year&&h.month){const k=fxKey(h.month,h.year);if(k<first)first=k;}});}catch(e){}
+  try{['sw3_txns_','sw3_inc_','sw3_cash_'].forEach(pre=>cKeys(pre).forEach(k=>{const mm=k.match(/_(\d{4})_(\d{1,2})$/);if(mm){const kk=fxKey(+mm[2],+mm[1]);if(kk<first)first=kk;}}));}catch(e){}
+  return first;
+}
 const FX_OVR_KEY='sw3_fx_overrides';
 function getFxOverrides(){return cGet(FX_OVR_KEY)||{};}
 function _syncFxOverrides(ovr){
@@ -1519,6 +1669,9 @@ const toLocalISO=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'
 const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 // Escape a value for safe interpolation inside a single-quoted onclick="...('...')" argument.
 function jsq(s){return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
+// Use for every value placed inside an on…="…('…')" attribute: JS-escapes, then
+// HTML-escapes, so a " or ' in a name can't end the attribute or the string.
+const jsAttr=s=>esc(jsq(s==null?'':s));
 const MONTHS_SHORT=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function fmtDate(iso){if(!iso)return'—';const p=iso.slice(0,10).split('-');if(p.length<3)return iso;return`${parseInt(p[2],10)}-${MONTHS_SHORT[parseInt(p[1],10)-1]}-${p[0]}`;}
 // Returns numeric ms from a Firestore Timestamp, JS Date, ISO string, or 0 for missing
@@ -1558,7 +1711,7 @@ const _EYE_OFF='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stro
 function _hiddenCards(){if(!S.hiddenCards)S.hiddenCards=cGet(HIDDEN_CARDS_LS)||{};return S.hiddenCards;}
 function _isHidden(key){return !!_hiddenCards()[key];}
 function maskIf(key,disp){return _isHidden(key)?'<span class="masked">••••••</span>':disp;}
-function eyeBtn(key,fn){return`<button class="eye-btn" onclick="toggleCardEye('${key}','${fn||''}',event)" title="${_isHidden(key)?'Show figures':'Hide figures'}">${_isHidden(key)?_EYE_OFF:_EYE_ON}</button>`;}
+function eyeBtn(key,fn){return`<button class="eye-btn" onclick="toggleCardEye('${jsAttr(key)}','${jsAttr(fn||'')}',event)" title="${_isHidden(key)?'Show figures':'Hide figures'}">${_isHidden(key)?_EYE_OFF:_EYE_ON}</button>`;}
 function toggleCardEye(key,fn,ev){
   if(ev)ev.stopPropagation();
   const h=_hiddenCards();
@@ -1609,6 +1762,36 @@ function openMod(id){
   setTimeout(()=>document.querySelectorAll('#'+id+' textarea.ta-notes').forEach(_autoGrowTA),0);
 }
 function closeMod(id){document.getElementById(id).classList.remove('open');}
+
+// ── In-app confirm / prompt (U5, v4.12) ──
+// Replaces the browser's own confirm() and prompt() boxes, which look foreign
+// in the installed app and can't be styled. Both return Promises:
+//   askSheet(msg,{ok,cancel,danger})  → true / false
+//   askPrompt(label,value,{ok,type})  → the text, or null when cancelled
+function _askSheet(msg,o){
+  return new Promise(resolve=>{
+    const prev=document.activeElement;
+    const ov=document.createElement('div');ov.className='ask-ov';
+    ov.innerHTML=`<div class="ask-box" role="alertdialog" aria-modal="true" aria-labelledby="ask-msg">
+      <div class="ask-msg" id="ask-msg">${esc(msg)}</div>
+      ${o.input?`<input class="ifield ask-in" type="${o.type==='password'?'password':'text'}" autocomplete="off" spellcheck="false" aria-label="${esc(msg)}">`:''}
+      <div class="ask-bt"><button class="btn btn-g btn-sm" data-a="0">${esc(o.cancel||'Cancel')}</button><button class="btn ${o.danger?'btn-d':'btn-p'} btn-sm" data-a="1">${esc(o.ok||'OK')}</button></div>
+    </div>`;
+    const inp=ov.querySelector('.ask-in');if(inp)inp.value=o.value==null?'':String(o.value);
+    const done=ok=>{
+      document.removeEventListener('keydown',key,true);ov.remove();
+      try{prev&&prev.focus&&prev.focus({preventScroll:true});}catch(e){}
+      resolve(o.input?(ok?inp.value:null):ok);
+    };
+    const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();done(false);}else if(e.key==='Enter'&&(o.input||e.target.tagName!=='BUTTON')){e.preventDefault();done(true);}};
+    ov.addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(b)done(b.dataset.a==='1');else if(e.target===ov)done(false);});
+    document.addEventListener('keydown',key,true);
+    document.body.appendChild(ov);
+    setTimeout(()=>{(inp||ov.querySelector('button[data-a="1"]')).focus();if(inp)inp.select();},30);
+  });
+}
+function askSheet(msg,opts){return _askSheet(msg,opts||{});}
+function askPrompt(label,value,opts){return _askSheet(label,{...(opts||{}),input:true,value,ok:(opts&&opts.ok)||'Save'});}
 
 function setSyncStatus(st){
   const dot=document.getElementById('sync-dot'),lbl=document.getElementById('sync-lbl');
@@ -1667,9 +1850,62 @@ function initFirebase(){
   try{loadFromCache();}catch(e){console.error('loadFromCache threw',e);}
   try{renderAll();}catch(e){console.error('renderAll threw',e);}
   if(S.isStale) showStaleBar();
+  // X1: a brand-new visitor sees the welcome straight away, not an empty Home.
+  try{if(!_hasAccountFlag()&&!_hasLegacyCache()&&typeof suShouldOnboard==='function'&&suShouldOnboard())suStart();}catch(e){console.warn('early welcome',e);}
   (async()=>{
-    await new Promise(resolve=>{function check(){if(typeof firebase!=='undefined'&&firebase.auth)resolve();else setTimeout(check,50);}check();});
-    firebase.initializeApp({apiKey:"AIzaSyCIe7f02DrbrwZLIBmNlvslXWmNLVMiluw",authDomain:"spendwise-d6393.firebaseapp.com",projectId:"spendwise-d6393",storageBucket:"spendwise-d6393.firebasestorage.app",messagingSenderId:"460779232494",appId:"1:460779232494:web:cd3c178b88d0f22044a7ff"});
+    // v4.12: a device that has never signed in starts on its own data at once.
+    // Firebase and App Check (Google reCAPTCHA) load only for devices with an
+    // account, or when someone opens Sign in / Create account.
+    if(!(await _mayHaveAccount())&&!_hasLegacyCache()){
+      await _enterMode('local');
+      _runLaunchAction();
+      return;
+    }
+    try{await _ensureFirebase();}
+    catch(e){
+      // Firebase couldn't load (offline first visit, blocked CDN). Fall back to
+      // this device's copy rather than stalling on a blank app.
+      console.warn('Firebase unavailable',e);
+      // Signed-in device: show its cached copy (nothing is written) and try
+      // again once the connection is back.
+      if(_hasAccountFlag()){DATA_MODE='cloud';db=null;_renderModeBar();setSyncStatus('offline');window.addEventListener('online',()=>location.reload(),{once:true});return;}
+      await _enterMode('local');_runLaunchAction();return;
+    }
+    const user=await new Promise(res=>{const u=firebase.auth().onAuthStateChanged(x=>{u();res(x);});});
+    if(user&&await VAULT.restoreDevice(user.uid)){await _enterMode('cloud');}
+    else if(user){await _enterMode('locked');}
+    else if(_hasLegacyCache()){await _enterMode('legacy');}
+    else{try{localStorage.setItem(HAS_ACCOUNT_LS,'0');}catch{}await _enterMode('local');}
+    _runLaunchAction();
+  })();
+}
+
+// ── Account flag (v4.12) ──
+// Set whenever this device is signed in, cleared on sign-out. Devices that
+// signed in before the flag existed are found by Firebase Auth's own database.
+const HAS_ACCOUNT_LS='sw3_has_account';
+function _hasAccountFlag(){try{return localStorage.getItem(HAS_ACCOUNT_LS)==='1';}catch{return false;}}
+function _setAccountFlag(on){try{on?localStorage.setItem(HAS_ACCOUNT_LS,'1'):localStorage.removeItem(HAS_ACCOUNT_LS);}catch{}}
+async function _mayHaveAccount(){
+  if(_hasAccountFlag())return true;
+  try{
+    if(indexedDB&&typeof indexedDB.databases==='function'){
+      const dbs=await indexedDB.databases();
+      return dbs.some(d=>d&&d.name==='firebaseLocalStorageDb');
+    }
+  }catch(e){}
+  // Can't tell (older browsers): only a device that ran the app before could
+  // have an account, so a first visit still skips Firebase, and a device that
+  // Firebase once confirmed as signed out (HAS_ACCOUNT_LS='0') skips it too.
+  try{return !!localStorage.getItem(LOCAL_MODE_LS)&&localStorage.getItem(HAS_ACCOUNT_LS)!=='0';}catch{return true;}
+}
+let _fbReady=null;
+function _ensureFirebase(){
+  if(_fbReady)return _fbReady;
+  return _fbReady=(async()=>{
+    await _loadLib('fbapp');
+    await Promise.all([_loadLib('fbstore'),_loadLib('fbauth')]);
+    if(!firebase.apps.length)firebase.initializeApp({apiKey:"AIzaSyCIe7f02DrbrwZLIBmNlvslXWmNLVMiluw",authDomain:"spendwise-d6393.firebaseapp.com",projectId:"spendwise-d6393",storageBucket:"spendwise-d6393.firebasestorage.app",messagingSenderId:"460779232494",appId:"1:460779232494:web:cd3c178b88d0f22044a7ff"});
     // App Check proves requests come from this site, so a script can't create
     // accounts or write to the database directly. Must run before the first
     // Firestore/Auth call. Off until APP_CHECK_SITE_KEY is filled in.
@@ -1683,20 +1919,15 @@ function initFirebase(){
     // SDK. The call still works in 12.x; the warning is expected.
     fs.enablePersistence().catch(()=>{});
     VAULT.attach(fs);
-
-    const user=await new Promise(res=>{const u=firebase.auth().onAuthStateChanged(x=>{u();res(x);});});
-    if(user&&await VAULT.restoreDevice(user.uid)){await _enterMode('cloud');}
-    else if(user){await _enterMode('locked');}
-    else if(_hasLegacyCache()){await _enterMode('legacy');}
-    else{await _enterMode('local');}
-    _runLaunchAction();
-  })();
+  })().catch(e=>{_fbReady=null;throw e;});
 }
 
 // Switch the data source and (re)load everything from it.
 async function _enterMode(mode){
   stopRealtimeListeners();
   DATA_MODE=mode;
+  if(mode==='cloud'||mode==='locked')_setAccountFlag(true);
+  else if(mode==='local'){try{localStorage.setItem(HAS_ACCOUNT_LS,'0');}catch{}}
   if(mode==='cloud') db=VAULT.udb;
   else if(mode==='local'){db=await VAULT.openLocal();try{localStorage.setItem(LOCAL_MODE_LS,'1');}catch{}}
   else db=null;
@@ -1705,7 +1936,22 @@ async function _enterMode(mode){
   if(mode==='legacy'){_invMigrateGate=false;setSyncStatus('legacy');return;}
   if(mode==='local'){setSyncStatus('local');}
   await _bootSync();
-  if(typeof suShouldOnboard==='function'&&suShouldOnboard()) suStart();
+  if(mode==='local')requestPersistentStorage();
+  if(typeof suShouldOnboard==='function'&&suShouldOnboard()){
+    const ov=document.getElementById('acct-ov');
+    const showing=ov&&ov.style.display==='block'&&typeof SU!=='undefined'&&SU.render===_suRenderOnboard;
+    if(!showing) suStart();
+  }
+}
+
+// S4: ask the browser not to clear this device's data under storage pressure
+// (and, on iPhone, it matters that the app is on the Home Screen). Granted
+// silently for installed apps; otherwise the browser decides.
+function requestPersistentStorage(){
+  try{
+    if(DATA_MODE!=='local'||!navigator.storage||!navigator.storage.persist)return;
+    navigator.storage.persisted().then(p=>{if(!p)return navigator.storage.persist();}).catch(()=>{});
+  }catch(e){}
 }
 
 async function _bootSync(){
@@ -1726,8 +1972,10 @@ async function _bootSync(){
       S.budgets=budgetFor(m,y);
       _migrateFixedBills();       // v4.7: Fixed Bills → recurring (once per account)
       _migrateStandardBudget();   // v4.7: one budget for every month (once per account)
+      _foldPlansIntoGoals();      // v4.12: Special Budget plans become goals (once per account)
       cSet(CK.lastSync,Date.now());setSyncStatus(DATA_MODE==='local'?'local':'synced');hideStaleBar();renderAll();startRealtimeListeners();
       runAutoRecurring();         // fire-and-forget: posts "automatic" recurring items that have come due
+      _pushSync();                // fire-and-forget: bill-reminder dates (F5), at most once a day
       runAutoInterest();          // fire-and-forget: month-end interest on accounts with no maturity date
       fxAutoUpdate();             // fire-and-forget: this month's exchange rates
       _prefetchHistoryMonths(); // fire-and-forget: pulls prior months so smart insights have history on this device
@@ -1764,8 +2012,8 @@ function _renderModeBar(){
     const go=`<a href="${NEW_HOME}" rel="noopener">Open kwapo.app ›</a>`;
     el.style.display='';
     el.innerHTML=DATA_MODE==='cloud'||DATA_MODE==='locked'
-      ?`<span>📦 kwapo has moved to <b>kwapo.app</b>. Sign in there with the same username and password.</span> ${go}`
-      :`<span>📦 kwapo has moved to <b>kwapo.app</b>. Your data is on this device only: download a backup, then open kwapo.app and use Settings → Data → Restore from Backup.</span> <a onclick="exportFullBackup()">Download backup ›</a> ${go}`;
+      ?`<span>📦 kwapo has moved to <b>kwapo.app</b>. Sign in there with the same username and password. This old address closes on <b>${APOWO_RETIRES}</b>.</span> ${go}`
+      :`<span>📦 kwapo has moved to <b>kwapo.app</b>. This old address closes on <b>${APOWO_RETIRES}</b>, and data saved only here goes with it: download a backup now, then open kwapo.app and use Settings → Export → Restore from Backup.</span> <a onclick="exportFullBackup()">Download backup ›</a> ${go}`;
     return;
   }
   if(!msg){el.style.display='none';el.innerHTML='';return;}
@@ -1773,6 +2021,8 @@ function _renderModeBar(){
   el.innerHTML=`<span>${msg[0]}</span>`+(msg[1]?` <a onclick="${msg[2]}">${msg[1]} ›</a>`:'');
 }
 const NEW_HOME='https://kwapo.app/';
+// The old address stops serving the app on this date (owner's decision, 2026-11-28).
+const APOWO_RETIRES='28 February 2027';
 function _onOldHost(){return /^(www\.)?apowo\.app$/.test(location.hostname);}
 
 async function syncAll(){
@@ -2023,7 +2273,7 @@ function startRealtimeListeners(){
       _sbSortList(list);
       S.specialBudgets=list;cSet(SB_LS,list);
       const pane=document.getElementById('special-pane');
-      if(pane&&pane.style.display!=='none'&&!pane.contains(document.activeElement))renderSpecial();
+      if(pane&&document.getElementById('plan-modal')?.classList.contains('open')&&!pane.contains(document.activeElement))renderSpecial();
     },err=>console.warn('specialBudgets listener:',err));
 
   // Expense lines (payees per category) — real-time cross-device sync.
@@ -2444,9 +2694,20 @@ function _runLaunchAction(){
   if(DATA_MODE==='locked')return; // unlock first; the shortcut can't skip it
   if(a==='add'||a==='ai')setTimeout(()=>fabAction(a),300);
 }
-function fabMenuClose(){} // the old + menu is gone; kept for callers
+// One tap to a form: + opens "Add …" for the page you're on (X7: income on the
+// Income tab, a transfer on Accounts → Cash, an expense everywhere else) and
+// 🎤 opens Say it. Two buttons with no menu in between: quick input is the point.
+function _fabCtxType(){
+  if(S.page==='expenses'){
+    if(document.getElementById('inc-pane')?.style.display!=='none')return 'income';
+  }
+  if(S.page==='accounts'&&document.getElementById('acct-cash')?.style.display!=='none')return 'transfer';
+  return 'expense';
+}
+function fabMenuClose(){} // no menu any more; kept for callers
 function fabAction(a){
-  if(a==='add'){openExpModal('expense');}
+  if(a==='add'||a==='expense'){openExpModal('expense');}
+  else if(a==='income'||a==='transfer'){openExpModal(a);}
   else if(a==='voice'){openVoiceAdd();} // same tap = user gesture for the mic
   else if(a==='ai'){openAiInsight();setTimeout(()=>document.getElementById('ai-input')?.focus(),200);}
 }
@@ -2460,7 +2721,7 @@ function _fabVisibility(){
   const group=document.createElement('div');group.id='fab-group';
   group.innerHTML=`
     <button class="fab fab-say" id="fab-say" title="Say it (drag to move)" aria-label="Say it">🎤</button>
-    <button class="fab" id="fab-add" title="Quick add (drag to move)" aria-label="Quick add">+</button>`;
+    <button class="fab" id="fab-add" title="Add (drag to move)" aria-label="Add">+</button>`;
   old.replaceWith(group);
   // Drag vs tap: a press that moves more than 8px is a drag (of the whole pair).
   let sx=0,sy=0,ox=0,oy=0,dragging=false,down=null;
@@ -2487,11 +2748,11 @@ function _fabVisibility(){
         group.classList.remove('dragging');
         const r=group.getBoundingClientRect();
         try{localStorage.setItem(FAB_POS_LS,JSON.stringify({fx:(r.left+r.width/2)/window.innerWidth,fy:(r.top+r.height/2)/window.innerHeight}));}catch{}
-      }else if(e.type==='pointerup'){haptic([6]);fabAction(btn.id==='fab-say'?'voice':'add');}
+      }else if(e.type==='pointerup'){haptic([6]);fabAction(btn.id==='fab-say'?'voice':_fabCtxType());}
     };
     btn.addEventListener('pointerup',end);btn.addEventListener('pointercancel',end);
     // Keyboard users: Enter/Space (pointer events cover mouse and touch).
-    btn.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fabAction(btn.id==='fab-say'?'voice':'add');}});
+    btn.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fabAction(btn.id==='fab-say'?'voice':_fabCtxType());}});
   });
   window.addEventListener('resize',_fabApplyPos);
   _fabApplyPos();
@@ -2499,7 +2760,17 @@ function _fabVisibility(){
 // Double-tap-free way back: long-press isn't discoverable, so Settings offers a reset.
 function fabResetPosition(){try{localStorage.removeItem(FAB_POS_LS);}catch{}_fabApplyPos();toast('Buttons moved back to the corner');}
 
+// X13: a page's own tab bar starts the new tab at the top, not at the old
+// tab's scroll position (Settings → Export used to open with its first card
+// hidden above the screen).
+document.addEventListener('click',e=>{
+  const t=e.target&&e.target.closest&&e.target.closest('.pg-sticky .tabs .tab');
+  if(!t||t.classList.contains('active'))return;
+  const b=document.getElementById('app-body');if(b&&b.scrollTop>0)b.scrollTop=0;
+},true);
+
 function navTo(pg, deepCat){
+  fabMenuClose();
   S.page=pg;
   try{localStorage.setItem('sw3_last_page',pg);}catch(e){}
   document.querySelectorAll('.pg').forEach(p=>p.classList.remove('active'));
@@ -2507,6 +2778,10 @@ function navTo(pg, deepCat){
   document.querySelectorAll('.bn').forEach(n=>n.classList.toggle('active',n.dataset.pg===pg));
   document.getElementById('app-body').scrollTop=0;
   _fabVisibility();
+  // X17: month strips rendered while their page was hidden couldn't scroll to
+  // the current month, so they opened on Jan–Jun. Centre them now.
+  setTimeout(()=>document.querySelectorAll('#pg-'+pg+' .mrow').forEach(r=>{const a=r.querySelector('.mpill.active');if(a)r.scrollLeft=a.offsetLeft-r.clientWidth/2+a.offsetWidth/2;}),0);
+  if(pg==='forecast'&&_projTabCur==='ai'&&!aiEnabled())projTab('insights',[...document.querySelectorAll('#pg-forecast .tabs .tab')].find(t=>t.textContent.trim()==='Insights'));
   if(pg==='forecast'&&_projTabCur==='ai')renderProjAI(); // AI is the first tab; build it on open
   if(pg==='expenses'&&deepCat){
     S.expCat=deepCat;
@@ -2640,6 +2915,9 @@ function renderGetStarted(){
     {done:hasBudget,t:'Set a monthly budget',s:'Tap here and the app shows you how',go:"startTour('budget')"},
     {done:typeof DATA_MODE!=='undefined'&&DATA_MODE==='cloud',t:'Create an account to sync',s:'Use it on all your devices and never lose your data',go:"acctShowWhy()"},
   ];
+  // S4: installing keeps the browser from clearing the app's data (on iPhone,
+  // Safari can delete a site's data after 7 days unless it's on the Home Screen).
+  if(!_isStandalone()&&(_installEvt||_isIosSafari()))steps.push({done:false,t:'Install kwapo',s:_installEvt?'Opens like an app and keeps your data safer':'Add it to your Home Screen so Safari keeps your data',go:'installApp()'});
   if(steps.every(x=>x.done)){el.innerHTML='';return;}
   const n=steps.filter(x=>x.done).length;
   el.innerHTML=`<div class="card gs-card">
@@ -2647,7 +2925,7 @@ function renderGetStarted(){
       <div style="font-size:0.82rem;font-weight:700">Getting started <span style="font-size:0.6875rem;color:var(--text3);font-weight:500">${n} of ${steps.length}</span></div>
       <span class="sh-link" style="font-size:0.6875rem" onclick="dismissGetStarted()">Hide</span>
     </div>
-    ${steps.map(x=>`<div class="gs-row${x.done?' done':''}" ${x.done?'':`onclick="${x.go}"`}>
+    ${steps.map(x=>`<div class="gs-row${x.done?' done':''}" ${x.done?`aria-label="${esc(x.t)}: done"`:`onclick="${x.go}" aria-label="${esc(x.t)}. ${esc(x.s)}"`}>
       <span class="gs-tick">${x.done?'✓':''}</span>
       <div style="flex:1;min-width:0"><div class="gs-t">${x.t}</div>${x.done?'':`<div class="gs-s">${x.s}</div>`}</div>
       ${x.done?'':'<span class="gs-go">›</span>'}
@@ -2656,6 +2934,16 @@ function renderGetStarted(){
   </div>`;
 }
 function dismissGetStarted(){try{localStorage.setItem(GETSTARTED_LS,'1');}catch{}renderGetStarted();}
+// ── Install (S4, v4.12) ──
+let _installEvt=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();_installEvt=e;try{renderGetStarted();}catch(_){}});
+window.addEventListener('appinstalled',()=>{_installEvt=null;try{renderGetStarted();}catch(_){}});
+function _isStandalone(){try{return matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;}catch(e){return false;}}
+function _isIosSafari(){const ua=navigator.userAgent||'';return /iPhone|iPad|iPod/.test(ua)&&/Safari/.test(ua)&&!/CriOS|FxiOS|EdgiOS/.test(ua);}
+async function installApp(){
+  if(_installEvt){const ev=_installEvt;_installEvt=null;try{ev.prompt();await ev.userChoice;}catch(e){}renderGetStarted();return;}
+  if(_isIosSafari())await askSheet("To install kwapo on your iPhone:\n\n1. Tap the Share button (the square with an arrow) at the bottom of Safari.\n2. Tap Add to Home Screen.\n\nOpen kwapo from your Home Screen from then on. Safari keeps the data of apps on the Home Screen.",{ok:'Got it',cancel:'Close'});
+}
 // ── Month in review (v4.7) ────────────────────────────────────────────────
 // For the first week of a month, Home shows how the month before went:
 // spent, earned, saved, the change on the month before, top categories, the
@@ -2728,9 +3016,56 @@ function _budgetCatOpen(cat){
   haptic([10]);
   openCatPopup(cat,list,S.dashCurrency,S.dashMonth,S.dashYear);
 }
+// ── Backup reminder (F3 / S4, v4.12) ──
+// For people without an account: once a month, a Home card offering a backup
+// file or an account, since their data lives only in this browser.
+const BK_SNOOZE_LS='sw3_backup_snooze';
+function _daysSince(iso){if(!iso)return Infinity;const d=new Date(iso+'T12:00:00');return (Date.now()-d.getTime())/864e5;}
+function renderBackupNudge(){
+  const el=document.getElementById('dash-backup');if(!el)return;
+  let snooze='';try{snooze=localStorage.getItem(BK_SNOOZE_LS)||'';}catch(e){}
+  const last=_lastBackup();
+  const show=DATA_MODE==='local'&&!_onOldHost()&&_hasAnyTxns(3)&&_daysSince(last)>=30&&!(snooze&&snooze>todayStr());
+  if(!show){el.innerHTML='';return;}
+  el.innerHTML=`<div class="card bk-card">
+    <div style="font-size:0.82rem;font-weight:700">📦 Keep a copy of your data</div>
+    <div class="csub" style="margin-top:4px">It's saved only in this browser, so clearing it or losing this phone loses it too. ${last?`Your last backup was ${fmtDate(last)}.`:'You haven\'t backed up yet.'}</div>
+    <div class="bk-row">
+      <button class="btn btn-p btn-sm" onclick="exportFullBackup()">Download a backup</button>
+      <button class="btn btn-g btn-sm" onclick="acctShowWhy()">Create an account</button>
+      <button class="btn btn-g btn-sm" onclick="snoozeBackupNudge()">Later</button>
+    </div>
+  </div>`;
+}
+function snoozeBackupNudge(){
+  const d=appNow();d.setDate(d.getDate()+7);
+  try{localStorage.setItem(BK_SNOOZE_LS,_ymd(d.getFullYear(),d.getMonth()+1,d.getDate()));}catch(e){}
+  renderBackupNudge();
+}
+// ── One insight on Home (F4, v4.12) ──
+// The most pressing line from AI/Analytics → Insights, so the analysis isn't
+// out of sight. Hidden for the day with ×; needs a month of history.
+const INS_HIDE_LS='sw3_ins_hide';
+function renderHomeInsight(){
+  const el=document.getElementById('dash-insight');if(!el)return;
+  let hide='';try{hide=localStorage.getItem(INS_HIDE_LS)||'';}catch(e){}
+  if(hide===todayStr()||S.dashMonth!==appNow().getMonth()+1||S.dashYear!==appNow().getFullYear()){el.innerHTML='';return;}
+  let R=null;try{R=computeSmartInsights();}catch(e){console.warn('home insight',e);}
+  if(!R||!R.monthsUsed||!R.insights||!R.insights.length){el.innerHTML='';return;}
+  const order={danger:0,warn:1,info:2,good:3};
+  const a=[...R.insights].sort((x,y)=>(order[x.type]??2)-(order[y.type]??2))[0];
+  el.innerHTML=`<div class="card ins-home i-${esc(a.type)}" onclick="openInsights()" aria-label="Insight: ${esc(a.title)}. Open Insights">
+    <div class="ins-ic">${a.icon||'💡'}</div>
+    <div style="flex:1;min-width:0"><div class="ins-t"><b>${esc(a.title)}</b></div><div class="ins-s">${esc(a.sub)}</div></div>
+    <button class="txi-del" aria-label="Hide for today" onclick="event.stopPropagation();try{localStorage.setItem(INS_HIDE_LS,todayStr())}catch(e){};renderHomeInsight()">×</button>
+  </div>`;
+}
+function openInsights(){navTo('forecast');const b=[...document.querySelectorAll('#pg-forecast .tabs .tab')].find(t=>t.textContent.trim()==='Insights');if(b)projTab('insights',b);}
 function renderDashboard(){
   const m=S.dashMonth,y=S.dashYear,cur=S.dashCurrency;
   renderGetStarted();
+  try{renderBackupNudge();}catch(e){console.warn('backup nudge failed',e);}
+  try{renderHomeInsight();}catch(e){console.warn('home insight failed',e);}
   try{renderMonthReview();}catch(e){console.warn('month review failed',e);}
   _syncCurrencyPickers(cur);
   // Keep all tab currency selects in sync
@@ -2784,7 +3119,7 @@ function renderDashboard(){
   const invTotalAll=platformsFor(inv).reduce((s,p)=>s+invBalanceFor(p.key,m,y,inv),0);
   const debtNW=_NW.debt, loanNW=_NW.loans;   // loans are a liability — subtracted
   const nw=_NW.total;
-  const _nwParts=[_nwCfg.includeInvestments!==false?'Investments':null,_nwAccts.length?'Cash':null,_nwCfg.includeDebtors!==false&&debtNW?'Debtors':null].filter(Boolean);
+  const _nwParts=[_nwCfg.includeInvestments!==false?'Investments':null,_nwAccts.length?'Cash':null,_nwCfg.includeDebtors!==false&&debtNW?'Owed to me':null].filter(Boolean);
   document.getElementById('dash-nw').innerHTML=maskIf('nw',fmtCur(nw,cur,m,y)||'—');
   const _nwEye=document.getElementById('nw-eye');if(_nwEye)_nwEye.innerHTML=eyeBtn('nw','renderDashboard');
   document.getElementById('dash-nw-sub').innerHTML=`${_nwParts.join(' + ')}${loanNW?' − Loans':''} · ${MONTHS[m-1]} ${y}`+_getNWDeltaBadge(m,y);
@@ -2859,7 +3194,7 @@ function renderDashboard(){
   const _catRowHtml=r=>{
     const st=bSt(r.spent,r.budg);const pct=r.budg?Math.min(r.spent/r.budg*100,100):0;
     const icn=`<span style="margin-right:5px">${catIco(r.cat)}</span>`;
-    return`<div class="cr" style="cursor:pointer" onclick="_budgetCatOpen('${jsq(r.cat)}')"><div class="cr-top"><span class="cr-name">${icn}${esc(r.cat)}</span><div class="cr-vals"><span class="cr-spent" style="color:${st==='over'?'var(--red)':st==='warn'?'var(--gold)':'var(--text)'}">${fmtCur(r.spent,cur,m,y)}</span>${r.budg?`<span class="cr-budg">/ ${fmtCur(r.budg,cur,m,y)}</span>`:''}</div></div><div class="prog"><div class="pf ${st}" style="width:${pct}%"></div></div></div>`;
+    return`<div class="cr" style="cursor:pointer" onclick="_budgetCatOpen('${jsAttr(r.cat)}')"><div class="cr-top"><span class="cr-name">${icn}${esc(r.cat)}</span><div class="cr-vals"><span class="cr-spent" style="color:${st==='over'?'var(--red)':st==='warn'?'var(--gold)':'var(--text)'}">${fmtCur(r.spent,cur,m,y)}</span>${r.budg?`<span class="cr-budg">/ ${fmtCur(r.budg,cur,m,y)}</span>`:''}</div></div><div class="prog"><div class="pf ${st}" style="width:${pct}%"></div></div></div>`;
   };
     document.getElementById('dash-cats').innerHTML=catRows.length?catRows.map(_catRowHtml).join(''):'<div class="empty"><div class="empty-i">↕</div>No expenses this month</div>';
 
@@ -2870,7 +3205,7 @@ function renderDashboard(){
   const cashEyeEl=document.getElementById('dash-cash-eye');
   if(cashEyeEl) cashEyeEl.innerHTML=eyeBtn('dash-cash-list','renderDashboard');
   const cashBodyEl=document.getElementById('dash-cash-body');
-  if(cashBodyEl) cashBodyEl.innerHTML=cashAccts.map((b,i)=>{const val=cash[b]||0;const pct=cashTotal?Math.round((isUSDCashAccount(b)?val*(_fxR.USD||1650):val)/cashTotal*100):0;const dispVal=isUSDCashAccount(b)?(cur==='NATIVE'?'$'+val.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):fmtCur(val*(_fxR.USD||1650),cur,m,y)):fmtCur(val,cur,m,y);return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;${i<cashAccts.length-1?'border-bottom:1px solid var(--border)':''};cursor:pointer" onclick="drillDownAccount('${jsq(b)}')"><div style="display:flex;align-items:center;gap:8px">${bankLogoEl(b,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(b)}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono);margin-top:1px">${pct}% of total</div></div></div><div style="font-family:var(--mono);font-size:0.86rem;color:${val?'var(--blue)':'var(--text3)'};">${val?maskIf('dash-cash-list',dispVal):'—'}</div></div>`;}).join('');
+  if(cashBodyEl) cashBodyEl.innerHTML=cashAccts.map((b,i)=>{const val=cash[b]||0;const pct=cashTotal?Math.round((isUSDCashAccount(b)?val*(_fxR.USD||1650):val)/cashTotal*100):0;const dispVal=isUSDCashAccount(b)?(cur==='NATIVE'?'$'+val.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):fmtCur(val*(_fxR.USD||1650),cur,m,y)):fmtCur(val,cur,m,y);return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;${i<cashAccts.length-1?'border-bottom:1px solid var(--border)':''};cursor:pointer" onclick="drillDownAccount('${jsAttr(b)}')"><div style="display:flex;align-items:center;gap:8px">${bankLogoEl(b,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(b)}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono);margin-top:1px">${pct}% of total</div></div></div><div style="font-family:var(--mono);font-size:0.86rem;color:${val?'var(--blue)':'var(--text3)'};">${val?maskIf('dash-cash-list',dispVal):'—'}</div></div>`;}).join('');
 
   // Investments (collapsible card) — always use migrateToSubs so legacy flat data is picked up
   PLATFORMS=getPlatforms();
@@ -2883,7 +3218,7 @@ function renderDashboard(){
     const pct=dashInvTotal>0?((val/dashInvTotal)*100).toFixed(1):'0.0';
     const dispVal=fmtPlatformVal(val,p.key,cur,m,y);
     const badge=`<span style="font-size:0.6875rem;padding:1px 4px;border-radius:3px;background:var(--bg3);color:var(--text3);margin-left:4px">${p.currency}</span>`;
-    return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownInvPlatform('${p.key}')"><div style="display:flex;align-items:center;gap:8px">${platformLogoEl(p.key,p.color,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(p.label)}${badge}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono)">${pct}%</div></div></div><div style="font-family:var(--mono);font-size:0.84rem;color:${val?p.color:'var(--text3)'};">${val?maskIf('dash-inv-list',dispVal):'—'}</div></div>`;
+    return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownInvPlatform('${jsAttr(p.key)}')"><div style="display:flex;align-items:center;gap:8px">${platformLogoEl(p.key,p.color,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(p.label)}${badge}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono)">${pct}%</div></div></div><div style="font-family:var(--mono);font-size:0.84rem;color:${val?p.color:'var(--text3)'};">${val?maskIf('dash-inv-list',dispVal):'—'}</div></div>`;
   }).join('');
   const active=platformsFor(inv).filter(p=>invBalanceFor(p.key,m,y,inv)>0);
   document.getElementById('dash-abar').innerHTML=dashInvTotal&&active.length?active.map(p=>{const val=invBalanceFor(p.key,m,y,inv);return`<div style="flex:${val};background:${p.color};opacity:0.8"></div>`;}).join(''):'';
@@ -2901,7 +3236,7 @@ function renderDashboard(){
         const xp=x.getPixelForValue(i)+(dsIdx===0?-10:10);
         const yp=y.getPixelForValue(val);
         const lbl=(val/1e6).toFixed(2)+'M';
-        c.save();c.font='bold 7.5px DM Mono, monospace';
+        c.save();c.font='bold 7.5px "Source Serif 4", Georgia, serif';
         c.fillStyle=dsIdx===0?'rgba(20,184,166,0.9)':'rgba(96,165,250,0.9)';
         c.textAlign='center';
         c.fillText(lbl,xp,yp-5);
@@ -2913,18 +3248,23 @@ function renderDashboard(){
     {label:'Expenses',data:recent.map(d=>d.expenses||0),backgroundColor:'rgba(20,184,166,0.75)',borderRadius:3,borderSkipped:false,order:2},
     {label:'Income',data:recent.map(d=>d.income||0),backgroundColor:'rgba(96,165,250,0.4)',borderRadius:3,borderSkipped:false,order:2},
     {label:'Savings %',data:recent.map(d=>d.income>0?Math.round((d.income-d.expenses)/d.income*100):0),type:'line',borderColor:'#fbbf24',backgroundColor:'transparent',borderWidth:2,pointBackgroundColor:'#fbbf24',pointRadius:3,tension:0.3,yAxisID:'y2',order:1}
-  ]},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#161b25',borderColor:'#252d3d',borderWidth:1,callbacks:{label:c=>c.dataset.label==='Savings %'?c.parsed.y.toFixed(1)+'%':fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#7d8fa8',font:{family:'DM Mono',size:9}},border:{display:false}},y:{display:false},y2:{display:false,min:-20,max:100}},barPercentage:0.72},plugins:[trendLabelPlugin]});
+  ]},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#161b25',borderColor:'#252d3d',borderWidth:1,callbacks:{label:c=>c.dataset.label==='Savings %'?c.parsed.y.toFixed(1)+'%':fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#7d8fa8',font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false},y2:{display:false,min:-20,max:100}},barPercentage:0.72},plugins:[trendLabelPlugin]});
 
   // Net Worth trend
   renderNWTrendChart();
 
   // Recent transactions
   const recEl=document.getElementById('dash-recent');
-  const combined=[...txns.map(t=>({...t,type:'exp'})),...incList.map(t=>({...t,type:'inc'}))].sort((a,b)=>a.date>b.date?-1:a.date<b.date?1:txnTs(b.createdAt)-txnTs(a.createdAt)).slice(0,5);
-  if(!combined.length){recEl.innerHTML='<div class="empty"><div class="empty-i">'+EMPTY_RECEIPT_SVG+'</div>No transactions yet</div>';}
+  // X9 (v4.12): transfers between your own accounts are listed too.
+  const xfrList=(cGet(CK.xfr(m,y))||[]).map(t=>({...t,type:'xfr'}));
+  const combined=[...txns.map(t=>({...t,type:'exp'})),...incList.map(t=>({...t,type:'inc'})),...xfrList].sort((a,b)=>a.date>b.date?-1:a.date<b.date?1:txnTs(b.createdAt)-txnTs(a.createdAt)).slice(0,5);
+  if(!combined.length){recEl.innerHTML='<div class="empty"><div class="empty-i">'+EMPTY_RECEIPT_SVG+'</div>No transactions yet<div style="margin-top:10px"><button class="btn btn-p btn-sm" onclick="openExpModal(\'expense\')">+ Add an expense</button></div></div>';}
   else{recEl.innerHTML='<div class="txlist">'+combined.map(tx=>{
+    if(tx.type==='xfr')return`<div class="txi"><div><div class="txi-cat">⇄ Transfer</div><div class="txi-meta">${esc(_xfrName(tx.from))} → ${esc(_xfrName(tx.to))} · ${fmtDate(tx.date)}</div></div><div class="txi-amt" style="color:var(--text2)">${_xfrAmt(tx)}</div></div>`;
     const _lbl=tx.category?(catIco(tx.category)+' '+esc(tx.category)):esc(tx.payee)||'—';
-    return`<div class="txi"><div><div class="txi-cat">${_lbl}</div><div class="txi-meta">${tx.payee?itemIco(tx.category,tx.payee)+esc(tx.payee):(esc(tx.notes)||'—')} · ${fmtDate(tx.date)}</div></div><div class="${tx.type==='inc'?'txi-amt txi-inc':'txi-amt txi-exp'}">${tx.type==='inc'?'+':''}${fmtCur(txNGN(tx),cur,m,y)}${txFxNote(tx)}</div></div>`;
+    // X17: income rows show the account they went into instead of "—".
+    const _meta=tx.payee?itemIco(tx.category,tx.payee)+esc(tx.payee):tx.type==='inc'?(esc(tx.bank)||esc(tx.notes)||'—'):(esc(tx.notes)||'—');
+    return`<div class="txi"><div><div class="txi-cat">${_lbl}</div><div class="txi-meta">${_meta} · ${fmtDate(tx.date)}</div></div><div class="${tx.type==='inc'?'txi-amt txi-inc':'txi-amt txi-exp'}">${tx.type==='inc'?'+':''}${fmtCur(txNGN(tx),cur,m,y)}${txFxNote(tx)}</div></div>`;
   }).join('')+'</div>';}
 
   // Calendar
@@ -3030,7 +3370,7 @@ function renderDashCalendar(m, y, txns){
     const expCount=dayTxns.filter(t=>t.type!=='inc').length;
     const incCount=dayTxns.filter(t=>t.type==='inc').length;
     const badge=hasTxns?`<sup class="dcal-badge${incCount&&!expCount?' dcal-badge-inc':expCount&&!incCount?' dcal-badge-exp':''}">${count}</sup>`:'';
-    cells+=`<div class="dcal-cell${isToday?' dcal-today':''}${hasTxns?' dcal-has':''}" onclick="${hasTxns?`showDayTxns('${dateStr}',event)`:''}"><span class="dcal-day">${d}${badge}</span></div>`;
+    cells+=`<div class="dcal-cell${isToday?' dcal-today':''}${hasTxns?' dcal-has':''}" aria-label="${d} ${MONTHS[m-1]}${hasTxns?', has entries':''}${isToday?', today':''}" ${hasTxns?`onclick="showDayTxns('${jsAttr(dateStr)}',event)"`:''}><span class="dcal-day">${d}${badge}</span></div>`;
   }
 
   el.innerHTML=`<div class="card" style="padding:12px 10px">
@@ -3269,6 +3609,14 @@ function setXfrType(type){
     if(toLbl)toLbl.textContent='To Cash Account';
     if(fromSel)fromSel.innerHTML=cashOpts;
     if(toSel)toSel.innerHTML=cashOpts;
+    // X6: start To on a different account than From.
+    if(fromSel&&toSel&&toSel.value===fromSel.value){
+      const o=[...toSel.options].find(x=>x.value&&x.value!==fromSel.value);if(o)toSel.value=o.value;
+    }
+    if(fromSel&&!fromSel.dataset.x6){fromSel.dataset.x6='1';fromSel.addEventListener('change',()=>{
+      const ts=document.getElementById('xfr2-to');
+      if(_xfrType==='cash-cash'&&ts&&ts.value===fromSel.value){const o=[...ts.options].find(x=>x.value&&x.value!==fromSel.value);if(o)ts.value=o.value;}
+    });}
   } else if(type==='cash-inv'){
     if(fromLbl)fromLbl.textContent='From Cash Account';
     if(toLbl)toLbl.textContent='To Investment Platform';
@@ -3971,14 +4319,14 @@ function renderNWTrendChart(){
       const xp=x.getPixelForValue(i);
       const yp=y.getPixelForValue(val);
       const lbl=(val/1e6).toFixed(2)+'M';
-      c.save();c.font='bold 8px DM Mono, monospace';c.fillStyle=getComputedStyle(document.body).getPropertyValue('--accent').trim()||'#14b8a6';c.textAlign='center';
+      c.save();c.font='bold 8px "Source Serif 4", Georgia, serif';c.fillStyle=getComputedStyle(document.body).getPropertyValue('--accent').trim()||'#14b8a6';c.textAlign='center';
       c.fillText(lbl,xp,yp-9);
       c.restore();
     });
   }};
   const acc=getComputedStyle(document.body).getPropertyValue('--accent').trim()||'#14b8a6';
   const tick=getComputedStyle(document.body).getPropertyValue('--text3').trim()||'#7d8fa8';
-  S.nwChart=new Chart(ctx,{type:'line',data:{labels:pts.map(p=>p.label),datasets:[{data:pts.map(p=>p.nw),borderColor:acc,backgroundColor:'rgba(20,184,166,0.08)',borderWidth:2,pointBackgroundColor:acc,pointRadius:4,tension:0.35,fill:true}]},options:{responsive:true,maintainAspectRatio:true,layout:{padding:{top:18}},plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:tick,font:{family:'DM Mono',size:9}},border:{display:false}},y:{display:false}}},plugins:[nwLabelPlugin]});
+  S.nwChart=new Chart(ctx,{type:'line',data:{labels:pts.map(p=>p.label),datasets:[{data:pts.map(p=>p.nw),borderColor:acc,backgroundColor:'rgba(20,184,166,0.08)',borderWidth:2,pointBackgroundColor:acc,pointRadius:4,tension:0.35,fill:true}]},options:{responsive:true,maintainAspectRatio:true,layout:{padding:{top:18}},plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:tick,font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false}}},plugins:[nwLabelPlugin]});
 }
 
 function renderDashFullYear(y,totalInc,totalExp,cur){
@@ -4017,7 +4365,7 @@ function renderDashFullYear(y,totalInc,totalExp,cur){
   document.getElementById('dash-abar').innerHTML='';
   if(S.trendChart) S.trendChart.destroy();
   const ctx=document.getElementById('trend-chart').getContext('2d');
-  S.trendChart=new Chart(ctx,{type:'bar',data:{labels:histYear.map(d=>d.label),datasets:[{label:'Income',data:histYear.map(d=>d.income||0),backgroundColor:'rgba(96,165,250,0.4)',borderRadius:3,borderSkipped:false},{label:'Expenses',data:histYear.map(d=>d.expenses||0),backgroundColor:'rgba(20,184,166,0.75)',borderRadius:3,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#161b25',borderColor:'#252d3d',borderWidth:1,callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#7d8fa8',font:{family:'DM Mono',size:9}},border:{display:false}},y:{display:false}},barPercentage:0.72}});
+  S.trendChart=new Chart(ctx,{type:'bar',data:{labels:histYear.map(d=>d.label),datasets:[{label:'Income',data:histYear.map(d=>d.income||0),backgroundColor:'rgba(96,165,250,0.4)',borderRadius:3,borderSkipped:false},{label:'Expenses',data:histYear.map(d=>d.expenses||0),backgroundColor:'rgba(20,184,166,0.75)',borderRadius:3,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#161b25',borderColor:'#252d3d',borderWidth:1,callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#7d8fa8',font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false}},barPercentage:0.72}});
   document.getElementById('dash-recent').innerHTML='<div class="csub">Recent transactions shown for individual months</div>';
 }
 
@@ -4068,7 +4416,7 @@ function renderCatChart(catSpend,cur,m,y){
     maintainAspectRatio:true,
     onClick:onChartClick,
     plugins:{
-      legend:{display:S.chartType!=='bar',position:'bottom',labels:{color:'#8888bb',font:{family:'DM Mono',size:9},boxWidth:8,padding:8}},
+      legend:{display:S.chartType!=='bar',position:'bottom',labels:{color:'#8888bb',font:{family:'Source Serif 4',size:9},boxWidth:8,padding:8}},
       tooltip:{backgroundColor:'#12122a',borderColor:'#1f1f3a',borderWidth:1,callbacks:{
         label:c=>{
           const allData=c.chart.data.datasets[0].data;
@@ -4094,14 +4442,14 @@ function renderCatChart(catSpend,cur,m,y){
         const pct=total>0?((val/total)*100).toFixed(1)+'%':'';
         const xp=x.getPixelForValue(val);
         const yp=y.getPixelForValue(i);
-        c.font='bold 9px DM Mono, monospace';
+        c.font='bold 9px "Source Serif 4", Georgia, serif';
         c.fillStyle='rgba(255,255,255,0.85)';
         c.textAlign='left';
         c.fillText(pct, xp+4, yp+4);
       });
       c.restore();
     }};
-    S.catChart=new Chart(ctx,{type:'bar',data:{labels,datasets:[{data,backgroundColor:colors,borderWidth:0,borderRadius:3}]},options:{...commonOpts,indexAxis:'y',plugins:{...commonOpts.plugins,legend:{display:false}},scales:{x:{display:false,grid:{display:false}},y:{grid:{display:false},ticks:{color:'#8888bb',font:{family:'DM Mono',size:9}},border:{display:false}}}},plugins:[hbarLabelPlugin]});
+    S.catChart=new Chart(ctx,{type:'bar',data:{labels,datasets:[{data,backgroundColor:colors,borderWidth:0,borderRadius:3}]},options:{...commonOpts,indexAxis:'y',plugins:{...commonOpts.plugins,legend:{display:false}},scales:{x:{display:false,grid:{display:false}},y:{grid:{display:false},ticks:{color:'#8888bb',font:{family:'Source Serif 4',size:9}},border:{display:false}}}},plugins:[hbarLabelPlugin]});
   } else {
     canvas.style.cssText='max-height:220px;cursor:pointer;display:block';
     // pct labels for doughnut/pie, value labels for vertical bar
@@ -4115,7 +4463,7 @@ function renderCatChart(catSpend,cur,m,y){
           const pct=total>0?((val/total)*100).toFixed(1)+'%':'';
           const xp=x.getPixelForValue(i);
           const yp=y.getPixelForValue(val);
-          c.save();c.font='bold 8px DM Mono, monospace';c.fillStyle='rgba(255,255,255,0.8)';c.textAlign='center';
+          c.save();c.font='bold 8px "Source Serif 4", Georgia, serif';c.fillStyle='rgba(255,255,255,0.8)';c.textAlign='center';
           c.fillText(pct,xp,yp-5);
           c.restore();
         });
@@ -4127,13 +4475,13 @@ function renderCatChart(catSpend,cur,m,y){
           if(!val) return;
           const pct=total>0?((val/total)*100).toFixed(1)+'%':'';
           const {x:cx,y:cy}=arc.tooltipPosition();
-          c.save();c.font='bold 8px DM Mono, monospace';c.fillStyle='rgba(255,255,255,0.9)';c.textAlign='center';c.textBaseline='middle';
+          c.save();c.font='bold 8px "Source Serif 4", Georgia, serif';c.fillStyle='rgba(255,255,255,0.9)';c.textAlign='center';c.textBaseline='middle';
           c.fillText(pct,cx,cy);
           c.restore();
         });
       }
     }};
-    S.catChart=new Chart(ctx,{type:S.chartType==='bar'?'bar':S.chartType,data:{labels,datasets:[{data,backgroundColor:colors,borderWidth:0,borderRadius:S.chartType==='bar'?4:0}]},options:{...commonOpts,scales:S.chartType==='bar'?{x:{grid:{display:false},ticks:{color:'#3a3a6a',font:{family:'DM Mono',size:9}},border:{display:false}},y:{display:false}}:{}},plugins:[catLabelPlugin]});
+    S.catChart=new Chart(ctx,{type:S.chartType==='bar'?'bar':S.chartType,data:{labels,datasets:[{data,backgroundColor:colors,borderWidth:0,borderRadius:S.chartType==='bar'?4:0}]},options:{...commonOpts,scales:S.chartType==='bar'?{x:{grid:{display:false},ticks:{color:'#3a3a6a',font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false}}:{}},plugins:[catLabelPlugin]});
   }
 }
 
@@ -4141,20 +4489,31 @@ function renderCatChart(catSpend,cur,m,y){
 // EXPENSES
 // ══════════════════════════════════════════════════════════════════════════
 function switchExpTab(tab, btn){
-  const isExp=tab==='expenses',isInc=tab==='income',isSp=tab==='special';
+  // v4.12: Special Budget moved into Goals (cost plans); its tab is now
+  // Transfers, so moves between your own accounts are easy to find (X9).
+  if(tab==='special')tab='transfers';
+  const isExp=tab==='expenses',isInc=tab==='income',isX=tab==='transfers';
   document.getElementById('exp-pane').style.display=isExp?'block':'none';
   document.getElementById('inc-pane').style.display=isInc?'block':'none';
-  const sp=document.getElementById('special-pane');if(sp)sp.style.display=isSp?'block':'none';
-  document.getElementById('exp-page-title').textContent=isExp?'Expenses':isInc?'Income':'Special Budget';
-  // The month strip and the global NGN/USD/GBP selector only apply to
-  // Expenses/Income — Special Budget carries its own per-budget currency.
-  const mrow=document.getElementById('exp-months');if(mrow)mrow.style.display=isSp?'none':'';
-  const csel=document.getElementById('exp-currency');if(csel)csel.style.display=isSp?'none':'';
-  document.querySelectorAll('#exp-tab-btn,#inc-tab-btn,#special-tab-btn').forEach(b=>b.classList.remove('active'));
-  btn.classList.add('active');
+  const xp=document.getElementById('xfr-pane');if(xp)xp.style.display=isX?'block':'none';
+  document.getElementById('exp-page-title').textContent=isExp?'Expenses':isInc?'Income':'Transfers';
+  document.querySelectorAll('#exp-tab-btn,#inc-tab-btn,#xfr-tab-btn').forEach(b=>b.classList.remove('active'));
+  if(!btn)btn=document.getElementById(isExp?'exp-tab-btn':isInc?'inc-tab-btn':'xfr-tab-btn');
+  if(btn)btn.classList.add('active');
   if(isInc) renderIncome();
-  else if(isSp) renderSpecial();
+  else if(isX) renderXfrPane();
   else renderExpenses();
+}
+// Expenses → Transfers: this month's moves between your own accounts.
+function renderXfrPane(){
+  const el=document.getElementById('xfr-pane');if(!el)return;
+  const m=S.expMonth,y=S.expYear;
+  const recs=(cGet(CK.xfr(m,y))||[]).slice().sort((a,b)=>a.date>b.date?-1:a.date<b.date?1:(b.createdAt||0)-(a.createdAt||0));
+  const add=`<button class="btn btn-p btn-sm" onclick="openExpModal('transfer')">⇄ Move money</button>`;
+  if(!recs.length){el.innerHTML=`<div class="card"><div class="empty"><div class="empty-i">⇄</div>No transfers in ${MONTHS[m-1]}.<div class="csub" style="margin:6px 0 10px">Moving money between your own accounts isn't spending or income, so it's kept here.</div>${add}</div></div>`;return;}
+  el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div class="csub">${recs.length} transfer${recs.length>1?'s':''} in ${MONTHS[m-1]}</div>${add}</div>
+    <div class="card"><div class="txlist">${recs.map(x=>`<div class="txi"><div><div class="txi-cat">${esc(_xfrName(x.from))} → ${esc(_xfrName(x.to))}</div><div class="txi-meta">${fmtDate(x.date)}${x.notes?' · '+esc(x.notes):''}</div></div><div class="txi-amt" style="color:var(--text2)">${_xfrAmt(x)}</div></div>`).join('')}</div></div>
+    <button class="btn btn-g btn-sm btn-full" style="margin-top:8px" onclick="openXfrHistory()">Undo or remove a transfer</button>`;
 }
 
 // ─── SPECIAL BUDGET ─────────────────────────────────────────────────────────
@@ -4255,10 +4614,11 @@ function _sbCommit(){
   if(i>=0)l[i]=b;else l.unshift(b);
   _sbIsNew=false;_sbDirty=false;
   _sbSave(b);                 // sorts, caches, mirrors to Firestore
+  _sbLinkGoal(b);             // v4.12: the plan's total is its goal's target
 }
 function sbSave(){
-  if(!_sbDraft||!_sbDirty)return;
-  _sbCommit();renderSpecial();toast('Saved to all your devices');
+  if(!_sbDraft||(!_sbDirty&&!_sbIsNew))return;
+  _sbCommit();renderSpecial();toast(DATA_MODE==='cloud'?'Saved to all your devices':'Saved');
 }
 function _sbFindItem(itemId){return _sbDraft?(_sbDraft.items||[]).find(x=>x.id===itemId):null;}
 
@@ -4266,13 +4626,14 @@ function _sbFindItem(itemId){return _sbDraft?(_sbDraft.items||[]).find(x=>x.id==
 function sbNewBudget(type){
   type=type||'travel';
   const b={id:_sbNewId(),title:type==='travel'?'New trip':'New budget',type,
-    base:'NGN',fx:{USD:DEF_RATES.USD,GBP:DEF_RATES.GBP},
+    base:'NGN',fx:(()=>{const r=getFxRates(appNow().getMonth()+1,appNow().getFullYear());return {USD:r.USD||DEF_RATES.USD,GBP:r.GBP||DEF_RATES.GBP};})(),
     travelers:type==='travel'?2:1,nights:type==='travel'?7:0,
     departure:type==='travel'?appNow().toISOString().slice(0,10):'',
     contingencyPct:5,items:type==='travel'?_sbTravelItems():[],
     createdAt:Date.now(),updatedAt:Date.now()};
   _sbSyncQtys(b);
-  _sbDraft=b;_sbActiveId=b.id;_sbIsNew=true;_sbDirty=true;_sbOptItem='';
+  // Not dirty yet: Back on an untouched new plan just leaves (X17).
+  _sbDraft=b;_sbActiveId=b.id;_sbIsNew=true;_sbDirty=false;_sbOptItem='';
   _sbCur='';_sbMode='detail';renderSpecial();
 }
 function sbDuplicate(){
@@ -4289,12 +4650,13 @@ function sbDuplicate(){
   renderSpecial();
   toast('Copy created — tweak it, then Save. Compare from the list.');
 }
-function sbDelete(){
+async function sbDelete(){
   const b=_sbDraft;if(!b)return;
   if(_sbIsNew){
-    if(!confirm('Discard this unsaved budget?'))return;
+    if(_sbDirty&&!await askSheet('Discard this unsaved plan?',{ok:'Discard',danger:true}))return;
   }else{
-    if(!confirm('Delete “'+(b.title||'this budget')+'” on all your devices?'))return;
+    if(!await askSheet('Delete the plan “'+(b.title||'this plan')+'”'+(DATA_MODE==='cloud'?' on all your devices':'')+'? Its goal stays.',{ok:'Delete',danger:true}))return;
+    _sbUnlinkGoal(b.id);
     const l=_sbList();const i=l.findIndex(x=>x.id===b.id);if(i>=0)l.splice(i,1);
     _sbSaveCache();
     if(db)db.collection('specialBudgets').doc(b.id).delete().catch(e=>console.warn('special budget delete failed',e));
@@ -4304,9 +4666,9 @@ function sbDelete(){
 }
 
 // ── Field / item edits (all mutate the draft; Save persists) ──
-function sbRename(){
+async function sbRename(){
   const b=_sbDraft;if(!b)return;
-  const v=prompt('Budget name',b.title||'');if(v===null)return;
+  const v=await askPrompt('Budget name',b.title||'');if(v===null)return;
   const t=String(v).trim().replace(/\s+/g,' ');if(!t)return;
   b.title=t.length>60?t.slice(0,60)+'…':t;_sbDirty=true;renderSpecial();
 }
@@ -4386,9 +4748,59 @@ function sbOpen(id){
   _sbDraft=JSON.parse(JSON.stringify(src));
   _sbActiveId=id;_sbIsNew=false;_sbDirty=false;_sbOptItem='';_sbCur='';_sbMode='detail';renderSpecial();
 }
-function sbBack(){
-  if(_sbDirty&&!confirm('Discard unsaved changes?'))return;
+async function sbBack(){
+  if(_sbDirty&&!await askSheet('Discard unsaved changes?',{ok:'Discard',danger:true}))return;
   _sbDraft=null;_sbIsNew=false;_sbDirty=false;_sbMode='list';_sbActiveId='';renderSpecial();
+}
+
+// ── Cost plans live in Goals (v4.12; this was the "Special Budget" tab) ──
+// A goal can carry an itemised plan (planId → a specialBudgets doc). Saving
+// the plan sets the goal's target to the plan's total in naira; a plan saved
+// on its own creates its goal. Existing plans were turned into goals once.
+let _sbForGoal=null;   // goal id waiting for the plan being created from it
+function openPlan(id){openMod('plan-modal');if(id)sbOpen(id);else{_sbMode='list';renderSpecial();}}
+function newPlan(type,goalId){_sbForGoal=goalId||null;openMod('plan-modal');sbNewBudget(type);}
+async function closePlan(){
+  if(_sbDirty&&!await askSheet('Discard unsaved changes?',{ok:'Discard',danger:true}))return;
+  _sbDraft=null;_sbIsNew=false;_sbDirty=false;_sbMode='list';_sbActiveId='';_sbForGoal=null;
+  closeMod('plan-modal');
+}
+function _sbTotalNGN(b){
+  const tot=_sbTotal(b),base=b.base||'NGN';
+  if(base==='NGN')return Math.round(tot);
+  const r=getFxRates(appNow().getMonth()+1,appNow().getFullYear());
+  return Math.round(tot*(base==='USD'?(r.USD||DEF_RATES.USD):(r.GBP||DEF_RATES.GBP)));
+}
+function _sbLinkGoal(b){
+  const list=getGoals();
+  let g=list.find(x=>x.planId===b.id);
+  if(!g&&_sbForGoal)g=list.find(x=>x.id===_sbForGoal);
+  const target=_sbTotalNGN(b);
+  if(g){g.planId=b.id;if(target>0)g.target=target;if(!g.deadline&&b.departure)g.deadline=b.departure;}
+  else list.push({id:'g'+Date.now().toString(36),name:b.title||'Plan',icon:b.type==='travel'?'✈️':'🎉',target,current:0,deadline:b.departure||'',planId:b.id,createdAt:todayStr()});
+  _sbForGoal=null;
+  saveGoals(list);try{renderGoalsCard();}catch(e){}
+}
+function _sbUnlinkGoal(planId){
+  const list=getGoals();let ch=false;
+  list.forEach(g=>{if(g.planId===planId){delete g.planId;ch=true;}});
+  if(ch){saveGoals(list);try{renderGoalsCard();}catch(e){}}
+}
+// Once per account: every existing plan gets a goal.
+function _foldPlansIntoGoals(){
+  try{
+    const p=getProfile()||{};if(p.plansFolded)return;
+    const plans=_sbList();
+    if(plans.length){
+      const list=getGoals();let ch=false;
+      plans.forEach(b=>{
+        if(list.some(g=>g.planId===b.id))return;
+        list.push({id:'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:b.title||'Plan',icon:b.type==='travel'?'✈️':'🎉',target:_sbTotalNGN(b),current:0,deadline:b.departure||'',planId:b.id,createdAt:todayStr()});ch=true;
+      });
+      if(ch)saveGoals(list);
+    }
+    saveProfile({plansFolded:true});
+  }catch(e){console.warn('plans → goals failed',e);}
 }
 function sbSetCur(c){_sbCur=c;renderSpecial();}   // display-only; not a saved edit
 function sbEnterCompare(){_sbMode='compare';renderSpecial();}
@@ -4408,7 +4820,7 @@ function _sbListHTML(){
     const sub=b.type==='travel'
       ?`${_sbNum(b.travelers)} traveller(s) · ${_sbNum(b.nights)} night(s)${b.departure?' · '+fmtDate(b.departure):''}`
       :`${(b.items||[]).length} item(s)`;
-    return `<div class="exp-card" style="margin-bottom:10px;cursor:pointer" onclick="sbOpen('${b.id}')">
+    return `<div class="exp-card" style="margin-bottom:10px;cursor:pointer" onclick="sbOpen('${jsAttr(b.id)}')">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
         <div style="min-width:0">
           <div class="exp-card-title" style="margin-bottom:2px">${esc(b.title||'Untitled budget')}</div>
@@ -4421,10 +4833,10 @@ function _sbListHTML(){
       </div>
     </div>`;
   }).join('');
-  const empty=`<div class="empty" style="padding:26px 0"><div class="empty-i">✈</div>No special budgets yet.<br>Create one for a trip or an event.</div>`;
+  const empty=`<div class="empty" style="padding:26px 0"><div class="empty-i">✈</div>No cost plans yet.<br>Plan a trip or an event, item by item. Each plan is a goal you can save towards.</div>`;
   return `<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
-      <button class="btn btn-p btn-sm" onclick="sbNewBudget('travel')">＋ Travel budget</button>
-      <button class="btn btn-g btn-sm" onclick="sbNewBudget('event')">＋ Event budget</button>
+      <button class="btn btn-p btn-sm" onclick="sbNewBudget('travel')">＋ Trip plan</button>
+      <button class="btn btn-g btn-sm" onclick="sbNewBudget('event')">＋ Event plan</button>
       ${l.length>1?`<button class="btn btn-g btn-sm" onclick="sbEnterCompare()" style="margin-left:auto">⇄ Compare</button>`:''}
     </div>
     ${l.length?cards:empty}`;
@@ -4437,7 +4849,7 @@ function _sbTotRow(label,val,strong){
 }
 function _sbDetailHTML(b){
   const cur=_sbDispCur(b),base=b.base||'NGN',isTravel=b.type==='travel';
-  const curBtns=SB_CURS.map(c=>`<button class="btn btn-sm ${c===cur?'btn-p':'btn-g'}" style="padding:4px 10px;font-size:0.6875rem" onclick="sbSetCur('${c}')">${_sbSym(c)} ${c}</button>`).join('');
+  const curBtns=SB_CURS.map(c=>`<button class="btn btn-sm ${c===cur?'btn-p':'btn-g'}" style="padding:4px 10px;font-size:0.6875rem" onclick="sbSetCur('${jsAttr(c)}')">${_sbSym(c)} ${c}</button>`).join('');
   const fxRows=SB_CURS.filter(c=>c!==base).map(c=>
     `<div class="ig" style="flex:1;min-width:120px"><label class="ilabel">1 ${c} = ${_sbSym(base)}</label><input class="ifield" inputmode="decimal" value="${_sbNum((b.fx||{})[c])||''}" onchange="sbEditField('fx${c}',this.value)"></div>`).join('');
   const basisOpts=sel=>['flat','traveler','night','day','custom'].map(x=>`<option value="${x}"${x===(sel||'custom')?' selected':''}>${x==='flat'?'Flat':x==='traveler'?'× travellers':x==='night'?'× nights':x==='day'?'× days':'Custom'}</option>`).join('');
@@ -4449,39 +4861,39 @@ function _sbDetailHTML(b){
     const optsOpen=_sbOptItem===it.id;
     // Active-option picker (shown inline when the item carries saved options)
     const optSel=hasOpts?`<div class="ig" style="flex:1;min-width:120px"><label class="ilabel">Option</label>
-        <select class="sfield" onchange="sbSelectOption('${it.id}',this.value)">
-          ${it.options.map(o=>`<option value="${o.id}"${o.id===it.optId?' selected':''}>${esc(o.label||'Option')} — ${_sbFmt(_sbNum(o.unit),b,cur)}</option>`).join('')}
+        <select class="sfield" onchange="sbSelectOption('${jsAttr(it.id)}',this.value)">
+          ${it.options.map(o=>`<option value="${esc(o.id)}"${o.id===it.optId?' selected':''}>${esc(o.label||'Option')} — ${_sbFmt(_sbNum(o.unit),b,cur)}</option>`).join('')}
         </select></div>`:'';
     // When options exist their picker drives the cost, so lock the free-text cost
     const unitField=hasOpts
       ? `<div class="ig" style="flex:2;min-width:96px"><label class="ilabel">Cost/unit (${base})</label><input class="ifield" value="${_sbNum(it.unit)}" disabled title="Set by the selected option"></div>`
-      : `<div class="ig" style="flex:2;min-width:96px"><label class="ilabel">Cost/unit (${base})</label><input class="ifield" inputmode="decimal" value="${_sbNum(it.unit)}" onchange="sbEditItem('${it.id}','unit',this.value)"></div>`;
+      : `<div class="ig" style="flex:2;min-width:96px"><label class="ilabel">Cost/unit (${base})</label><input class="ifield" inputmode="decimal" value="${_sbNum(it.unit)}" onchange="sbEditItem('${jsAttr(it.id)}','unit',this.value)"></div>`;
     // Expandable editor for adding/renaming/pricing options
     const optEditor=optsOpen?`<div style="margin-top:8px;padding:8px;border:1px dashed var(--border);border-radius:var(--rsm)">
         <div class="ilabel" style="margin-bottom:6px">Options — different airlines / hotels, etc.</div>
         ${(it.options||[]).map(o=>`<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-            <input class="ifield" style="flex:2;min-width:80px" value="${esc(o.label||'')}" placeholder="e.g. Emirates" onchange="sbEditOption('${it.id}','${o.id}','label',this.value)">
-            <input class="ifield" style="flex:1;min-width:70px" inputmode="decimal" value="${_sbNum(o.unit)}" onchange="sbEditOption('${it.id}','${o.id}','unit',this.value)">
-            <button class="btn btn-sm ${o.id===it.optId?'btn-p':'btn-g'}" style="padding:4px 8px;font-size:0.6875rem" onclick="sbSelectOption('${it.id}','${o.id}')" title="Use this option">${o.id===it.optId?'✓':'Use'}</button>
-            <button class="btn btn-g btn-sm" style="padding:4px 7px" onclick="sbDelOption('${it.id}','${o.id}')" title="Remove option">✕</button>
+            <input class="ifield" style="flex:2;min-width:80px" value="${esc(o.label||'')}" placeholder="e.g. Emirates" onchange="sbEditOption('${jsAttr(it.id)}','${jsAttr(o.id)}','label',this.value)">
+            <input class="ifield" style="flex:1;min-width:70px" inputmode="decimal" value="${_sbNum(o.unit)}" onchange="sbEditOption('${jsAttr(it.id)}','${jsAttr(o.id)}','unit',this.value)">
+            <button class="btn btn-sm ${o.id===it.optId?'btn-p':'btn-g'}" style="padding:4px 8px;font-size:0.6875rem" onclick="sbSelectOption('${jsAttr(it.id)}','${jsAttr(o.id)}')" title="Use this option">${o.id===it.optId?'✓':'Use'}</button>
+            <button class="btn btn-g btn-sm" style="padding:4px 7px" onclick="sbDelOption('${jsAttr(it.id)}','${jsAttr(o.id)}')" title="Remove option">✕</button>
           </div>`).join('')||'<div class="csub" style="margin-bottom:6px">No options yet.</div>'}
-        <button class="btn btn-g btn-sm btn-full" style="font-size:0.6875rem" onclick="sbAddOption('${it.id}')">＋ Add option</button>
+        <button class="btn btn-g btn-sm btn-full" style="font-size:0.6875rem" onclick="sbAddOption('${jsAttr(it.id)}')">＋ Add option</button>
       </div>`:'';
     return `<div class="exp-card" style="margin-bottom:8px;padding:10px">
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-        <input class="ifield" style="flex:1;font-weight:600;font-size:0.74rem" value="${esc(it.name||'')}" onchange="sbEditItem('${it.id}','name',this.value)">
-        <button class="btn btn-sm ${optsOpen?'btn-p':'btn-g'}" style="padding:4px 8px;font-size:0.6875rem" onclick="sbToggleOpts('${it.id}')" title="Saved cost options">⚙${hasOpts?' '+it.options.length:''}</button>
-        <button class="btn btn-g btn-sm" style="padding:4px 8px" onclick="sbDelItem('${it.id}')" title="Remove item">🗑</button>
+        <input class="ifield" style="flex:1;font-weight:600;font-size:0.74rem" value="${esc(it.name||'')}" onchange="sbEditItem('${jsAttr(it.id)}','name',this.value)">
+        <button class="btn btn-sm ${optsOpen?'btn-p':'btn-g'}" style="padding:4px 8px;font-size:0.6875rem" onclick="sbToggleOpts('${jsAttr(it.id)}')" title="Saved cost options">⚙${hasOpts?' '+it.options.length:''}</button>
+        <button class="btn btn-g btn-sm" style="padding:4px 8px" onclick="sbDelItem('${jsAttr(it.id)}')" title="Remove item">🗑</button>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end">
-        <div class="ig" style="flex:1;min-width:60px"><label class="ilabel">Qty</label><input class="ifield" inputmode="decimal" value="${_sbNum(it.qty)}" onchange="sbEditItem('${it.id}','qty',this.value)"></div>
+        <div class="ig" style="flex:1;min-width:60px"><label class="ilabel">Qty</label><input class="ifield" inputmode="decimal" value="${_sbNum(it.qty)}" onchange="sbEditItem('${jsAttr(it.id)}','qty',this.value)"></div>
         ${unitField}
-        <div class="ig" style="flex:1;min-width:82px"><label class="ilabel">Basis</label><select class="sfield" onchange="sbSetBasis('${it.id}',this.value)">${basisOpts(it.basis)}</select></div>
+        <div class="ig" style="flex:1;min-width:82px"><label class="ilabel">Basis</label><select class="sfield" onchange="sbSetBasis('${jsAttr(it.id)}',this.value)">${basisOpts(it.basis)}</select></div>
         ${optSel}
       </div>
       ${optEditor}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-        <button class="btn btn-sm ${paid?'btn-p':'btn-g'}" style="padding:3px 9px;font-size:0.6875rem" onclick="sbEditItem('${it.id}','status','${paid?'outstanding':'paid'}')">${paid?'✓ Paid':'Outstanding'}</button>
+        <button class="btn btn-sm ${paid?'btn-p':'btn-g'}" style="padding:3px 9px;font-size:0.6875rem" onclick="sbEditItem('${jsAttr(it.id)}','status','${jsAttr(paid?'outstanding':'paid')}')">${paid?'✓ Paid':'Outstanding'}</button>
         <div style="font-weight:700;font-size:0.82rem">${_sbFmt(_sbItemTotal(it),b,cur)}</div>
       </div>
     </div>`;
@@ -4490,13 +4902,14 @@ function _sbDetailHTML(b){
   const paidSum=(b.items||[]).filter(it=>it.status==='paid').reduce((s,it)=>s+_sbItemTotal(it),0);
   const outstanding=tot-paidSum;
   const saveLbl=_sbIsNew?'Save':(_sbDirty?'Save changes':'Saved ✓');
+  const canSave=_sbDirty||_sbIsNew;
   return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
-      <button class="btn btn-g btn-sm" style="padding:5px 10px" onclick="sbBack()">← All budgets</button>
+      <button class="btn btn-g btn-sm" style="padding:5px 10px" onclick="sbBack()">← All plans</button>
       <div style="flex:1"></div>
       <button class="btn btn-g btn-sm" style="padding:5px 9px" onclick="sbDuplicate()" title="Duplicate to compare scenarios">⧉ Duplicate</button>
-      <button class="btn ${_sbDirty?'btn-p':'btn-g'} btn-sm" style="padding:5px 14px" onclick="sbSave()" ${_sbDirty?'':'disabled'}>${saveLbl}</button>
+      <button class="btn ${canSave?'btn-p':'btn-g'} btn-sm" style="padding:5px 14px" onclick="sbSave()" ${canSave?'':'disabled'}>${saveLbl}</button>
     </div>
-    ${_sbDirty?'<div class="csub" style="margin:-4px 0 8px;color:var(--accent)">Unsaved changes — tap Save to sync across your devices.</div>':''}
+    ${_sbDirty?`<div class="csub" style="margin:-4px 0 8px;color:var(--accent)">Unsaved changes. Tap Save${DATA_MODE==='cloud'?' to sync across your devices':''}.</div>`:''}
     <div class="exp-card" style="margin-bottom:10px">
       <div class="exp-card-title" style="margin:0 0 8px;cursor:pointer" onclick="sbRename()" title="Tap to rename">${esc(b.title||'Untitled')} <span style="font-size:0.6875rem;color:var(--text3)">✎</span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${curBtns}</div>
@@ -4505,7 +4918,7 @@ function _sbDetailHTML(b){
         <div class="ig" style="flex:1;min-width:70px"><label class="ilabel">Nights</label><select class="sfield" onchange="sbEditField('nights',this.value)">${nightOpts}</select></div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-        <div class="ig" style="flex:1;min-width:120px"><label class="ilabel">Departure</label><input class="ifield" type="date" value="${b.departure||''}" onchange="sbEditField('departure',this.value)"></div>
+        <div class="ig" style="flex:1;min-width:120px"><label class="ilabel">Departure</label><input class="ifield" type="date" value="${esc(b.departure||'')}" onchange="sbEditField('departure',this.value)"></div>
         <div class="ig" style="flex:1;min-width:120px"><label class="ilabel">Arrival (auto)</label><input class="ifield" type="date" value="${_sbArrival(b)}" disabled></div>
       </div>`:''}
       ${fxRows?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${fxRows}</div><div class="csub" style="margin-top:4px;font-size:0.6875rem">Rates convert the display only — costs are stored in ${base}.</div>`:''}
@@ -4525,14 +4938,15 @@ function _sbDetailHTML(b){
       ${_sbTotRow('Total',_sbFmt(tot,b,cur),true)}
       ${isTravel?_sbTotRow('Per traveller',_sbFmt(_sbPerHead(b),b,cur)):''}
     </div>
-    <button class="btn ${_sbDirty?'btn-p':'btn-g'} btn-full" style="margin-bottom:10px" onclick="sbSave()" ${_sbDirty?'':'disabled'}>${saveLbl}</button>
-    <button class="btn btn-g btn-full btn-sm" style="margin-bottom:20px" onclick="sbDelete()">${_sbIsNew?'Discard':'Delete this budget'}</button>`;
+    <button class="btn ${canSave?'btn-p':'btn-g'} btn-full" style="margin-bottom:6px" onclick="sbSave()" ${canSave?'':'disabled'}>${saveLbl}</button>
+    <div class="csub" style="margin-bottom:10px;text-align:center">Saving sets the goal's target to this plan's total.</div>
+    <button class="btn btn-g btn-full btn-sm" style="margin-bottom:20px" onclick="sbDelete()">${_sbIsNew?'Discard':'Delete this plan'}</button>`;
 }
 function _sbCompareHTML(){
   const l=_sbList();
   const sel=_sbCompareSel.filter(id=>_sbById(id));
   const picker=l.map(b=>`<label style="display:flex;align-items:center;gap:8px;font-size:0.72rem;padding:5px 0;cursor:pointer">
-      <input type="checkbox" ${sel.includes(b.id)?'checked':''} onchange="sbToggleCompare('${b.id}')"> ${esc(b.title||'Untitled')}
+      <input type="checkbox" ${sel.includes(b.id)?'checked':''} onchange="sbToggleCompare('${jsAttr(b.id)}')"> ${esc(b.title||'Untitled')}
       <span style="margin-left:auto;color:var(--text3);font-size:0.6875rem">${_sbFmt(_sbTotal(b),b,b.base||'NGN')}</span>
     </label>`).join('');
   let table;
@@ -4573,7 +4987,7 @@ function renderIncome(){
     <div><div class="clabel">Total Income — ${MONTHS[m-1]} ${y}${eyeBtn('inc-summary','renderIncome')}</div><div class="cval" style="color:var(--accent)">${maskIf('inc-summary',fmtCur(totalNGN,cur,m,y))}</div></div>
     <div style="text-align:right"><div class="clabel">Count</div><div class="cval">${inc.length}</div></div>
   </div>`;
-  if(!inc.length){listEl.innerHTML=`<div class="empty"><div class="empty-i">↑</div>No income recorded for ${MONTHS[m-1]}</div>`;return;}
+  if(!inc.length){listEl.innerHTML=`<div class="empty"><div class="empty-i">↑</div>No income recorded for ${MONTHS[m-1]}<div style="margin-top:10px"><button class="btn btn-p btn-sm" onclick="openExpModal('income')">+ Add income</button></div></div>`;return;}
   listEl.innerHTML='<div class="txlist">'+inc.map(i=>{
     const dispAmt=fmtCur(i.amtNGN||i.amount||0,cur,m,y);
     const isUSD=i.currency==='USD';
@@ -4585,8 +4999,8 @@ function renderIncome(){
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
         <div class="txi-amt" style="color:var(--accent)">${dispAmt}</div>
-        <button class="txi-edit" onclick="event.stopPropagation();openEditInc('${i.id}')">✎</button>
-        <button class="txi-del" onclick="event.stopPropagation();delIncome('${i.id}')">×</button>
+        <button class="txi-edit" onclick="event.stopPropagation();openEditInc('${jsAttr(i.id)}')">✎</button>
+        <button class="txi-del" onclick="event.stopPropagation();delIncome('${jsAttr(i.id)}')">×</button>
       </div>
     </div>`;
   }).join('')+'</div>';
@@ -4658,6 +5072,7 @@ function renderExpenses(){
   const months=[];for(let i=1;i<=12;i++) months.push(i);
   document.getElementById('exp-months').innerHTML=_monthStrip(m,y,'reloadMonth');
   setTimeout(()=>{const el=document.querySelector('#exp-months .mpill.active');if(el)el.scrollIntoView({inline:'center',block:'nearest'});},0);
+  if(document.getElementById('xfr-pane')?.style.display==='block')renderXfrPane();
 
   // Update sort button active states
   const btnExp=document.getElementById('exp-sort-exp-btn');
@@ -4685,7 +5100,7 @@ function renderExpenses(){
       <div><div class="clabel">Total — ${MONTHS[m-1]}${filterDesc}${eyeBtn('exp-summary','renderExpenses')}</div><div class="cval">${maskIf('exp-summary',fmtCur(S.expCat!=='All'?filtered.reduce((s,t)=>s+txNGN(t),0):total,cur,m,y))}</div></div>
       <div style="text-align:right"><div class="clabel">Count</div><div class="cval">${filtered.length}${filtered.length!==txns.length?`<span style="font-size:0.6875rem;color:var(--text3)"> / ${txns.length}</span>`:''}</div></div>
     </div>
-    ${Object.keys(catSpend).length?`<div style="display:flex;flex-wrap:wrap;gap:5px">${Object.entries(catSpend).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([c,amt])=>`<div onclick="quickCatFilter('${jsq(c)}')" style="padding:2px 9px;border-radius:20px;background:${S.expCat===c?'var(--adim)':'var(--bg2)'};border:1px solid ${S.expCat===c?'var(--accent)':'var(--border)'};font-size:0.6875rem;color:${S.expCat===c?'var(--accent)':'var(--text2)'};cursor:pointer">${esc(c)} · ${maskIf('exp-summary',fmtCur(amt,cur,m,y))}</div>`).join('')}</div>`:''}`;
+    ${Object.keys(catSpend).length?`<div style="display:flex;flex-wrap:wrap;gap:5px">${Object.entries(catSpend).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([c,amt])=>`<div onclick="quickCatFilter('${jsAttr(c)}')" style="padding:2px 9px;border-radius:20px;background:${S.expCat===c?'var(--adim)':'var(--bg2)'};border:1px solid ${S.expCat===c?'var(--accent)':'var(--border)'};font-size:0.6875rem;color:${S.expCat===c?'var(--accent)':'var(--text2)'};cursor:pointer">${esc(c)} · ${maskIf('exp-summary',fmtCur(amt,cur,m,y))}</div>`).join('')}</div>`:''}`;
 
   const listEl=document.getElementById('exp-list');
   if(!filtered.length){
@@ -4697,18 +5112,18 @@ function renderExpenses(){
   const swipeRow=(tx)=>`
     <div class="swipe-wrap" id="sw-${tx.id}">
       <div class="swipe-del-bg" id="swbg-${tx.id}">DELETE</div>
-      <div class="txi" id="txi-${tx.id}" data-id="${tx.id}"
-           ontouchstart="swipeStart(event,'${tx.id}')"
-           ontouchmove="swipeMove(event,'${tx.id}')"
-           ontouchend="swipeEnd(event,'${tx.id}')">
+      <div class="txi" id="txi-${tx.id}" data-id="${esc(tx.id)}"
+           ontouchstart="swipeStart(event,'${jsAttr(tx.id)}')"
+           ontouchmove="swipeMove(event,'${jsAttr(tx.id)}')"
+           ontouchend="swipeEnd(event,'${jsAttr(tx.id)}')">
         <div style="flex:1;min-width:0">
           <div class="txi-cat" style="font-size:0.76rem">${tx.payee?itemIco(tx.category,tx.payee)+esc(tx.payee):'—'}</div>
           <div class="txi-meta">${fmtDate(tx.date)} · ${esc(tx.bank||'')}${tx.notes?' · '+esc(tx.notes):''}</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
           <div class="txi-amt txi-exp">${fmtCur(txNGN(tx),cur,m,y)}${txFxNote(tx)}</div>
-          <button class="txi-edit" onclick="event.stopPropagation();openEditExp('${tx.id}')">✎</button>
-          <button class="txi-del" onclick="event.stopPropagation();delExpense('${tx.id}')">×</button>
+          <button class="txi-edit" onclick="event.stopPropagation();openEditExp('${jsAttr(tx.id)}')">✎</button>
+          <button class="txi-del" onclick="event.stopPropagation();delExpense('${jsAttr(tx.id)}')">×</button>
         </div>
       </div>
     </div>`;
@@ -4727,11 +5142,11 @@ function renderExpenses(){
         return`<div style="padding:5px 12px 2px;font-size:0.68rem;font-weight:600;color:var(--text3);display:flex;justify-content:space-between;border-top:1px solid var(--border)">
           <span>${fmtDate(d)}</span><span style="font-family:var(--mono);color:var(--text2)">${fmtCur(dayTotal,cur,m,y)}</span></div>
           ${dayTxns.map(tx=>`
-          <div onclick="openEditExp('${tx.id}')" style="display:flex;justify-content:space-between;align-items:center;padding:3px 12px;cursor:pointer">
+          <div onclick="openEditExp('${jsAttr(tx.id)}')" style="display:flex;justify-content:space-between;align-items:center;padding:3px 12px;cursor:pointer">
             <span style="font-size:0.75rem;color:var(--text);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${tx.payee?itemIco(tx.category,tx.payee)+esc(tx.payee):'—'}${tx.bank?`<span style="color:var(--text3)"> · ${esc(tx.bank)}</span>`:''}${tx.notes?`<span style="color:var(--text3)"> · ${esc(tx.notes)}</span>`:''}</span>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;margin-left:8px">
               <span style="font-family:var(--mono);font-size:0.75rem;color:var(--red)">${fmtCur(txNGN(tx),cur,m,y)}${txFxNote(tx)}</span>
-              <button class="txi-del" onclick="event.stopPropagation();delExpense('${tx.id}')">×</button>
+              <button class="txi-del" onclick="event.stopPropagation();delExpense('${jsAttr(tx.id)}')">×</button>
             </div>
           </div>`).join('')}`;
       }).join('');
@@ -4747,11 +5162,11 @@ function renderExpenses(){
         return`<div style="padding:5px 12px 2px;font-size:0.68rem;font-weight:600;color:var(--text3);display:flex;justify-content:space-between;border-top:1px solid var(--border)">
           <span>${esc(g.name)}</span><span style="font-family:var(--mono);color:var(--text2)">${fmtCur(g.total,cur,m,y)}</span></div>
           ${gTxns.map(tx=>`
-          <div onclick="openEditExp('${tx.id}')" style="display:flex;justify-content:space-between;align-items:center;padding:3px 12px;cursor:pointer">
+          <div onclick="openEditExp('${jsAttr(tx.id)}')" style="display:flex;justify-content:space-between;align-items:center;padding:3px 12px;cursor:pointer">
             <span style="font-size:0.75rem;color:var(--text3);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fmtDate(tx.date)}${tx.bank?` · ${esc(tx.bank)}`:''}${tx.notes?` · ${esc(tx.notes)}`:''}</span>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;margin-left:8px">
               <span style="font-family:var(--mono);font-size:0.75rem;color:var(--red)">${fmtCur(txNGN(tx),cur,m,y)}${txFxNote(tx)}</span>
-              <button class="txi-del" onclick="event.stopPropagation();delExpense('${tx.id}')">×</button>
+              <button class="txi-del" onclick="event.stopPropagation();delExpense('${jsAttr(tx.id)}')">×</button>
             </div>
           </div>`).join('')}`;
       }).join('');
@@ -4775,7 +5190,7 @@ function renderExpenses(){
     const catTotal=items.reduce((s,t)=>s+txNGN(t),0);
     const gid='grp-'+cat.replace(/[^a-zA-Z0-9]/g,'');
     return`<div style="margin-bottom:6px">
-      <div onclick="toggleExpGrp('${gid}')" style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--bg2);border:1px solid var(--border);border-radius:var(--rsm);cursor:pointer;user-select:none">
+      <div onclick="toggleExpGrp('${jsAttr(gid)}')" style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--bg2);border:1px solid var(--border);border-radius:var(--rsm);cursor:pointer;user-select:none">
         <div style="display:flex;align-items:center;gap:8px">
           <span style="font-size:0.6875rem;color:var(--text3);transition:transform 0.15s" id="${gid}-arrow">▶</span>
           ${`<span style="font-size:0.9rem">${catIco(cat,'📋')}</span>`}
@@ -4856,7 +5271,7 @@ function _runGlobalSearch(){
       const isExp=r._kind==='expense';
       const label=isExp?(r.payee||r.category||'Expense'):(r.category||'Income');
       const sub=[r.date?fmtDate(r.date):'',isExp&&r.payee&&r.category?r.category:'',r.bank||'',r.notes||''].filter(Boolean).map(esc).join(' · ');
-      return`<div class="dc" style="margin-bottom:6px;cursor:pointer" onclick="_jumpToGlobalResult('${r._kind}','${jsq(r.id)}',${r.month||0},${r.year||0})">
+      return`<div class="dc" style="margin-bottom:6px;cursor:pointer" onclick="_jumpToGlobalResult('${jsAttr(r._kind)}','${jsAttr(r.id)}',${r.month||0},${r.year||0})">
         <div class="dc-top">
           <div style="min-width:0"><div class="dc-name">${esc(label)}</div><div class="dc-sub">${sub}</div></div>
           <div style="font-family:var(--mono);font-size:0.8rem;color:${isExp?'var(--red)':'var(--green)'};white-space:nowrap">${isExp?'−':'+'}${fN(txNGN(r))}${txFxNote(r)}</div>
@@ -4880,7 +5295,7 @@ function _jumpToGlobalResult(kind,id,m,y){
 function setCatFilter(c){S.expCat=c;renderExpenses();}
 function openFilterDrawer(){
   const grid=document.getElementById('filter-grid');
-  grid.innerHTML=['All',...getAllCats()].map(c=>`<div class="filter-chip ${c===S.expCat?'active':''}" onclick="setCatFilter('${jsq(c)}');document.querySelectorAll('.filter-chip').forEach(x=>x.classList.remove('active'));this.classList.add('active')">${esc(c)}</div>`).join('');
+  grid.innerHTML=['All',...getAllCats()].map(c=>`<div class="filter-chip ${c===S.expCat?'active':''}" onclick="setCatFilter('${jsAttr(c)}');document.querySelectorAll('.filter-chip').forEach(x=>x.classList.remove('active'));this.classList.add('active')">${esc(c)}</div>`).join('');
   document.getElementById('filter-drawer').classList.add('open');
 }
 function closeFilterDrawer(){document.getElementById('filter-drawer').classList.remove('open');renderExpenses();}
@@ -4920,7 +5335,13 @@ function getExpLines(cat){
   return[...new Set([...(CAT_LINES[cat]||[]),...(S.customExpLines[cat]||[])].filter(p=>{const removed=(S.customExpLines['__removed__']||{})[cat]||[];return!removed.includes(p);}))];
 }
 function updateExpenseLines(){
-  const cat=document.getElementById('e-cat')?.value;if(!cat)return;
+  const cat=document.getElementById('e-cat')?.value;
+  if(!cat){
+    const s=document.getElementById('e-payee-sel');
+    if(s){s.innerHTML='<option value="-- Select --">— Pick a category first —</option>';delete s.dataset.allowEmpty;}
+    ['e-payee-new-wrap','e-cat-new-wrap'].forEach(id=>{const w=document.getElementById(id);if(w)w.style.display='none';});
+    return;
+  }
   const isNew=cat===NEW_CAT;
   const cw=document.getElementById('e-cat-new-wrap');
   if(cw)cw.style.display=isNew?'block':'none';
@@ -4933,8 +5354,10 @@ function updateExpenseLines(){
 }
 // The expense form's category list ends with "+ Add new", like "Spent on".
 const NEW_CAT='__newcat__';
+// X3 (v4.12): the list starts on a prompt, not on the first category, so a
+// category is always a choice (Say it once left "Transport" showing).
 function _expCatOpts(){
-  return getAllCats().map(c=>`<option value="${esc(c)}">${catIcoTxt(c)?catIcoTxt(c)+' ':''}${esc(c)}</option>`).join('')
+  return `<option value="">— Pick a category —</option>`+getAllCats().map(c=>`<option value="${esc(c)}">${catIcoTxt(c)?catIcoTxt(c)+' ':''}${esc(c)}</option>`).join('')
     +`<option value="${NEW_CAT}">+ Add new</option>`;
 }
 function _hideNewCat(){
@@ -4969,18 +5392,37 @@ function getIncomeCats(){
   const seen=new Set();
   cKeys('sw3_inc_').forEach(k=>(cGet(k)||[]).forEach(r=>{if(r&&r.category)seen.add(r.category);}));
   (S.income||[]).forEach(r=>{if(r&&r.category)seen.add(r.category);});
+  // X8 (v4.12): categories added with "+ Add new" live in the synced profile.
+  try{((getProfile()||{}).incCats||[]).forEach(c=>{if(c)seen.add(c);});}catch(e){}
   const extra=[...seen].filter(c=>!INC_CATS_BASE.includes(c)).sort((a,b)=>a.localeCompare(b));
   return [...INC_CATS_BASE.slice(0,-1),...extra,'Other'];
+}
+const NEW_INC='__newinc__';
+function _incCatOpts(){return getIncomeCats().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')+`<option value="${NEW_INC}">+ Add new</option>`;}
+// The income category the form will save, creating a new one if asked; '' if
+// "+ Add new" was picked but left empty.
+function _incCatValue(){
+  const v=document.getElementById('i-cat2')?.value||'Other';
+  if(v!==NEW_INC)return v;
+  const nm=(document.getElementById('i-cat-new')?.value||'').trim().slice(0,40);
+  if(!nm)return '';
+  const have=getIncomeCats().find(c=>c.toLowerCase()===nm.toLowerCase());
+  if(have)return have;
+  const list=((getProfile()||{}).incCats||[]).slice();list.push(nm);
+  saveProfile({incCats:list});
+  return nm;
 }
 function openExpModal(type){
   type=type||'expense';_txnType=type;
   const ic2=document.getElementById('i-cat2');
-  if(ic2)ic2.innerHTML=getIncomeCats().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if(ic2)ic2.innerHTML=_incCatOpts();
+  const icw=document.getElementById('i-cat-new-wrap');if(icw)icw.style.display='none';
+  const icn=document.getElementById('i-cat-new');if(icn)icn.value='';
   const qs=document.getElementById('qa-status');if(qs){qs.textContent='';qs.className='qa-status';}
   const qn=document.getElementById('e-notes');if(qn)delete qn.dataset.qa;
   const ecur=document.getElementById('e-cur');if(ecur)ecur.value='NGN';
   const catSel=document.getElementById('e-cat');
-  catSel.innerHTML=_expCatOpts();
+  catSel.innerHTML=_expCatOpts();catSel.value='';_qaMark([]);
   const bankOpts=cashOptsWithBal();
   document.getElementById('e-bank').innerHTML=bankOpts;
   updateExpAmtLabel();
@@ -5208,7 +5650,7 @@ async function quickAddParse(text){
   // Ask Gemini only when the phone's own reading left something out (v4.9.9).
   // "5k lunch from GTB" resolves fully on the device, and each Gemini call
   // counts against the shared AI allowance.
-  if(navigator.onLine!==false&&_aiKey()&&!_qaComplete(local)){
+  if(navigator.onLine!==false&&aiEnabled()&&_aiKey()&&!_qaComplete(local)){
     _qaStatus('Filling in…');
     try{const a=await _qaParseAI(text,local);if(a&&seq===_qaSeq){r=a;byAI=true;_qaFill(a);}}
     catch(e){console.warn('quick add AI failed, kept the on-device result',e);}
@@ -5221,7 +5663,20 @@ async function quickAddParse(text){
   if(r.type!=='transfer'&&!r.bank)missing.push(r.type==='income'?'account':'bank');
   if(r.type==='transfer'&&(!r.bank||!r.toBank))missing.push('accounts');
   _qaStatus(missing.length?`Filled in${byAI?' ✦':''}. Please pick the ${missing.join(' and ')}, then save.`:`Filled in${byAI?' ✦':''}. Check it, then save.`,missing.length?'qa-warn':'qa-ok');
+  // Outline the fields Say it couldn't fill, so they aren't saved by mistake.
+  const need=[];
+  if(r.type==='expense'&&!r.category)need.push('e-cat');
+  if(r.type==='expense'&&!r.payee)need.push('e-payee-sel');
+  if(r.type==='expense'&&!r.bank)need.push('e-bank');
+  if(r.type==='income'&&!r.bank)need.push('i-bank2');
+  if(r.type==='transfer'&&!r.bank)need.push('xfr2-from');
+  if(r.type==='transfer'&&!r.toBank)need.push('xfr2-to');
+  _qaMark(need);
 }
+function _qaMark(ids){
+  ['e-cat','e-payee-sel','e-bank','i-bank2','xfr2-from','xfr2-to'].forEach(id=>{const el=document.getElementById(id);if(el)el.classList.toggle('qa-need',ids.includes(id));});
+}
+document.addEventListener('change',e=>{if(e.target&&e.target.classList&&e.target.classList.contains('qa-need'))e.target.classList.remove('qa-need');});
 // ── VOICE INPUT (shared by Say it and the AI chat) ─────────────────────────
 // Web Speech API. Chrome/Android and Safari have it; some installed-app modes
 // and Firefox don't, so every caller has a typed fallback.
@@ -5250,7 +5705,7 @@ function voiceStart(opts){
   };
   try{rec.start();}catch(e){_voiceRec=null;if(opts.btn)opts.btn.classList.remove('on');status("Couldn't start the microphone.",'qa-warn');}
 }
-// Say it (the + menu): its own screen, and the one place to describe a
+// Say it (the 🎤 button): its own screen, and the one place to describe a
 // transaction in words. Listening starts straight away (the menu tap is the
 // user gesture the mic needs) and what's heard goes into the box; tapping the
 // box stops the mic so you can type instead. When you stop talking, or tap ✦,
@@ -5456,7 +5911,7 @@ async function _rippleCashForward(bank,delta,m,y){
   if(!db||!delta) return;
   try{
     const snap=await db.collection('cashBalances')
-      .where(firebase.firestore.FieldPath.documentId(),'>',sid(m,y)).get();
+      .where(VAULT.docIdPath(),'>',sid(m,y)).get();
     if(snap.empty) return;
     const writes=[];
     snap.docs.forEach(d=>{
@@ -5519,6 +5974,12 @@ function _adjustCash(bank, delta, m, y, source, ref, dateStr){
   renderCashPage();renderDashboard();
 }
 
+// Display helpers for transfer records (Home, Expenses → Transfers).
+function _xfrName(k){const p=(typeof PLATFORMS!=='undefined'&&PLATFORMS||[]).find(x=>x.key===k);return p?p.label:String(k||'');}
+function _xfrAmt(x){
+  const a=Number(x.amount)||0;
+  return isUSDCashAccount(x.from)?'$'+a.toLocaleString('en-US',{maximumFractionDigits:2}):fN(Math.round(a));
+}
 // Save a lightweight transfer record for history display
 function _saveXfrRecord(from, to, amt, date, m, y, notes, toAmt, kind){
   // amount is in the FROM side's currency; toAmt is what the TO side received (falls back to amount)
@@ -5557,7 +6018,7 @@ function _cashBalFor(bank,m,y){
   return Number(base[bank])||0;
 }
 // Returns {ok, msg}. Callers toast msg and handle their own close/render.
-function _doTransfer({kind,from,to,amt,date,notes}){
+async function _doTransfer({kind,from,to,amt,date,notes}){
   amt=Number(amt);
   if(!amt||amt<=0) return {ok:false,msg:'Enter a valid amount'};
   if(!from||!to)   return {ok:false,msg:'Select accounts'};
@@ -5571,7 +6032,7 @@ function _doTransfer({kind,from,to,amt,date,notes}){
   const _topUp=()=>_invIsLiveMonth(m,y)&&_offerInterestTopUp('cash:'+from,_cashBalFor(from,m,y),amt);
   if(kind==='cash-cash'){
     if(from===to) return {ok:false,msg:'Select different accounts'};
-    if(_cashBalFor(from,m,y)<amt&&!_topUp()) return {ok:false,msg:`Insufficient funds in ${from}`};
+    if(_cashBalFor(from,m,y)<amt&&!(await _topUp())) return {ok:false,msg:`Insufficient funds in ${from}`};
     const fU=isUSDCashAccount(from),tU=isUSDCashAccount(to);
     // Amount is entered in the FROM account's currency; convert when they differ.
     const toAmt=fU===tU?amt:(fU?Math.round(amt*fx):+(amt/fx).toFixed(2));
@@ -5594,7 +6055,7 @@ function _doTransfer({kind,from,to,amt,date,notes}){
   }
 
   if(kind==='cash-inv'){
-    if(_cashBalFor(from,m,y)<amt&&!_topUp()) return {ok:false,msg:`Insufficient funds in ${from}`};
+    if(_cashBalFor(from,m,y)<amt&&!(await _topUp())) return {ok:false,msg:`Insufficient funds in ${from}`};
     const ngnAmt=isUSDCashAccount(from)?Math.round(amt*fx):amt;
     const platLabel=PLATFORMS.find(p=>p.key===to)?.label||to;
     const ref=_saveXfrRecord(from,to,amt,date,m,y,notes,ngnAmt,'cash-inv');
@@ -5610,7 +6071,7 @@ function _doTransfer({kind,from,to,amt,date,notes}){
     // credited before we know the debit can succeed.
     if(!_invWithdraw(from,amt,m,y)){
       const bal=getSubsForPlatform(from).reduce((s,sb)=>s+(Number(sb.principal)||0),0)||Number(S.investments[from])||0;
-      if(!_offerInterestTopUp('inv:'+from,bal,amt)||!_invWithdraw(from,amt,m,y))
+      if(!(await _offerInterestTopUp('inv:'+from,bal,amt))||!_invWithdraw(from,amt,m,y))
         return {ok:false,msg:`Insufficient balance in ${platLabel}`};
     }
     const toAmt=isUSDCashAccount(to)?+(amt/fx).toFixed(2):amt;
@@ -6099,8 +6560,8 @@ async function closeMonthEarly(){
   if(_earlyClosed())return;
   const mon=_realMonth(),cur=_monLabel(mon),nxt=_nextMonLabel(mon);
   const [y,m]=mon.split('-').map(Number);
-  if(!confirm(`Close ${cur} now?\n\n• Interest for ${cur} is added to your accounts, dated ${fmtDate(_ymd(y,m,_daysInMonth(m,y)))}.\n• Bills due by 1 ${nxt.slice(0,3)} are posted.\n• kwapo moves to ${nxt}: new entries are dated 1 ${nxt.slice(0,3)}.\n\nYou can reopen ${cur} until it really ends.`))return;
-  saveProfile({closedThrough:mon});
+  if(!await askSheet(`Close ${cur} now?\n\n• Interest for ${cur} is added to your accounts, dated ${fmtDate(_ymd(y,m,_daysInMonth(m,y)))}.\n• Bills due by 1 ${nxt.slice(0,3)} are posted.\n• kwapo moves to ${nxt}: new entries are dated 1 ${nxt.slice(0,3)}.\n\nYou can reopen ${cur} until it really ends.`))return;
+  saveProfile({closedThrough:mon,closedBefore:true});
   _clockMoveViews(true);
   renderAll();
   toast(`${cur} closed. You're now in ${nxt}.`);
@@ -6111,7 +6572,7 @@ async function closeMonthEarly(){
 async function reopenMonth(){
   if(!_earlyClosed()||!_dbReady())return;
   const mon=_closedThrough(),cur=_monLabel(mon),nxt=_nextMonLabel(mon);
-  if(!confirm(`Reopen ${cur}?\n\nThe interest added when you closed it is taken back (it's added again when you close ${cur} or when the month ends). Bills already posted for 1 ${nxt.slice(0,3)} stay. New entries are dated today again.`))return;
+  if(!await askSheet(`Reopen ${cur}?\n\nThe interest added when you closed it is taken back (it's added again when you close ${cur} or when the month ends). Bills already posted for 1 ${nxt.slice(0,3)} stay. New entries are dated today again.`))return;
   const posts=getInterestPosts();let changed=false;
   for(const key of Object.keys(posts)){
     const p=posts[key]&&posts[key][mon];
@@ -6141,14 +6602,14 @@ async function _removeInterestEntry(id,mon){
 }
 // Saving an entry dated in a month that was closed early: offer the 1st of
 // the next month instead (OK), or keep the date (Cancel).
-function _checkClosedDate(){
+async function _checkClosedDate(){
   if(!_earlyClosed())return;
   const el=document.getElementById('e-date');if(!el||!el.value)return;
   const mon=_closedThrough();
   if(el.value.slice(0,7)>mon)return;
   if(el.value.slice(0,7)<mon)return; // older months: back-dating as usual
   const first=todayStr();
-  if(confirm(`${_monLabel(mon)} is closed. Post this on ${fmtDate(first)} instead?\n\nOK: ${fmtDate(first)}\nCancel: keep ${fmtDate(el.value)}`))el.value=first;
+  if(await askSheet(`${_monLabel(mon)} is closed. Post this on ${fmtDate(first)} instead?`,{ok:`Use ${fmtDate(first)}`,cancel:`Keep ${fmtDate(el.value)}`}))el.value=first;
 }
 // Home card: in a month's last week, offer to close it; while closed early, offer to reopen.
 function _closeMonthCard(){
@@ -6156,6 +6617,10 @@ function _closeMonthCard(){
     const mon=_closedThrough();
     return `<div class="exp-card close-mo-card"><span>${_monLabel(mon)} is closed. You're in ${_nextMonLabel(mon)}.</span><button class="btn btn-g btn-sm" onclick="reopenMonth()">Reopen ${_monLabel(mon)}</button></div>`;
   }
+  // X2 (v4.12): only for people who have closed a month before; everyone else
+  // keeps the button in Settings. New users were offered it on day one.
+  const pr=getProfile()||{};
+  if(!pr.closedBefore&&!('closedThrough' in pr))return '';
   const n=new Date();
   if(_daysInMonth(n.getMonth()+1,n.getFullYear())-n.getDate()>6)return '';
   const cur=MONTHS[n.getMonth()];
@@ -6192,13 +6657,13 @@ function confirmRecordInterest(){
 }
 // Used by transfers: when the stored balance is short but recorded interest
 // would cover it, offer to record the interest first. Returns true if done.
-function _offerInterestTopUp(key,bal,amt){
+async function _offerInterestTopUp(key,bal,amt){
   const u=_unrealisedFor(key);
   if(!(u.amount>0)||bal+u.amount<amt)return false;
   const name=_interestAcctName(key);
   // Daily-compounding interest is already in the account, so just book it.
   if(_intDaily(key))return recordInterest(key,u.amount);
-  if(!confirm(`${name} holds ${_fmtAcctAmt(key,bal)} plus about ${_fmtAcctAmt(key,u.amount)} of interest that isn't recorded yet.\n\nRecord ${_fmtAcctAmt(key,u.amount)} as interest income (dated today) and make the transfer?`))return false;
+  if(!await askSheet(`${name} holds ${_fmtAcctAmt(key,bal)} plus about ${_fmtAcctAmt(key,u.amount)} of interest that isn't recorded yet.\n\nRecord ${_fmtAcctAmt(key,u.amount)} as interest income (dated today) and make the transfer?`))return false;
   return recordInterest(key,u.amount);
 }
 function _renderInterestCard(){
@@ -6209,8 +6674,8 @@ function _renderInterestCard(){
   const rows=accts.map(a=>{
     const u=_unrealisedFor(a.key),monthly=_intMonthly(a.key);
     const action=u.amount>0
-      ?`<button class="btn btn-p btn-sm" style="padding:5px 11px;font-size:0.6875rem" onclick="openRecordInterest('${jsq(a.key)}')">Record ${_fmtAcctAmt(a.key,u.amount)}</button>`
-      :`<button class="btn btn-g btn-sm" style="padding:5px 11px;font-size:0.6875rem" onclick="openRecordInterest('${jsq(a.key)}')">Record</button>`;
+      ?`<button class="btn btn-p btn-sm" style="padding:5px 11px;font-size:0.6875rem" onclick="openRecordInterest('${jsAttr(a.key)}')">Record ${_fmtAcctAmt(a.key,u.amount)}</button>`
+      :`<button class="btn btn-g btn-sm" style="padding:5px 11px;font-size:0.6875rem" onclick="openRecordInterest('${jsAttr(a.key)}')">Record</button>`;
     return `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);gap:8px">
       <div style="min-width:0">
         <div style="font-size:0.74rem;font-weight:600">${esc(a.name)} <span style="font-size:0.6875rem;color:var(--text3);text-transform:uppercase;letter-spacing:0.04em">${a.kind==='cash'?'cash':'invest'} · ${a.rate}%/yr</span></div>
@@ -6270,8 +6735,8 @@ function _renderXfrHistory(recs,m,y){
         </div>
       </div>
       <div style="display:flex;gap:6px;margin-top:8px">
-        <button class="btn btn-g btn-sm" onclick="reverseTransfer('${r.id}')">↩ Reverse</button>
-        <button class="btn btn-g btn-sm" onclick="removeXfrRecord('${r.id}')" style="color:var(--red)">× Remove record</button>
+        <button class="btn btn-g btn-sm" onclick="reverseTransfer('${jsAttr(r.id)}')">↩ Reverse</button>
+        <button class="btn btn-g btn-sm" onclick="removeXfrRecord('${jsAttr(r.id)}')" style="color:var(--red)">× Remove record</button>
       </div>
     </div>`;}).join('')+
     '<div class="csub" style="margin-top:4px">Reverse undoes the balance changes and removes the record. Remove deletes only the log entry, leaving balances untouched.</div>';
@@ -6281,13 +6746,13 @@ async function reverseTransfer(recId){
   const recs=cGet(CK.xfr(m,y))||[];
   const r=recs.find(x=>x.id===recId);
   if(!r){toast('Record not found');return;}
-  if(!confirm(`Reverse this transfer?\n\n${_xfrSideLabel(r.from)} → ${_xfrSideLabel(r.to)}\n${_xfrAmtDisp(r.from,r.amount)}\n\nBalances on both sides will be restored.`))return;
+  if(!await askSheet(`Reverse this transfer?\n\n${_xfrSideLabel(r.from)} → ${_xfrSideLabel(r.to)}\n${_xfrAmtDisp(r.from,r.amount)}\n\nBalances on both sides will be restored.`))return;
   const toVal=r.toAmt!=null?r.toAmt:r.amount;
   const fromIsCash=getCashAccounts().includes(r.from);
   const toIsCash=getCashAccounts().includes(r.to);
   // Take back from the TO side first — abort cleanly if it lacks funds
   if(toIsCash){
-    if((S.cash[r.to]||0)<toVal&&!confirm(`${r.to} has less than the transferred amount. Reverse anyway (balance may go negative)?`))return;
+    if((S.cash[r.to]||0)<toVal&&!await askSheet(`${r.to} has less than the transferred amount. Reverse anyway (balance may go negative)?`))return;
     _adjustCash(r.to,-toVal,r.month||m,r.year||y,'Transfer reversed ('+_xfrSideLabel(r.from)+' → '+_xfrSideLabel(r.to)+')',recId,r.date);
   }else{
     if(!_invWithdraw(r.to,toVal,r.month||m,r.year||y)){toast(`Insufficient balance in ${_xfrSideLabel(r.to)} to reverse`);return;}
@@ -6303,7 +6768,7 @@ async function reverseTransfer(recId){
 }
 async function removeXfrRecord(recId){
   const m=S.cashMonth||S.expMonth,y=S.cashYear||S.expYear;
-  if(!confirm('Remove this record from the log? Balances will NOT change.'))return;
+  if(!await askSheet('Remove this record from the log? Balances will NOT change.'))return;
   await _deleteXfrRecord(recId,m,y);
   toast('Record removed');
   openXfrHistory();
@@ -6319,11 +6784,11 @@ async function saveExpense(){
   const type=document.getElementById('e-type')?.value||'expense';
   const amt=numVal('e-amt');
   if(!amt||amt<=0){toast('Enter a valid amount');return;}
-  _checkClosedDate();             // dated in a month closed early? offer the 1st of the next
+  await _checkClosedDate();       // dated in a month closed early? offer the 1st of the next
 
   // ── Transfer ──
   if(type==='transfer'){
-    const r=_doTransfer({
+    const r=await _doTransfer({
       kind:_xfrType,
       from:document.getElementById('xfr2-from')?.value,
       to:document.getElementById('xfr2-to')?.value,
@@ -6349,7 +6814,9 @@ async function saveExpense(){
     const _idp=incDateVal.split('-');const incTxM=parseInt(_idp[1]),incTxY=parseInt(_idp[0]);
     const incFxRates=getFxRates(incTxM,incTxY);
     const incAmtNGN=incIsUSD?Math.round(amt*incFxRates.USD):amt;
-    const data={amount:amt,amtNGN:incAmtNGN,currency:incIsUSD?'USD':'NGN',category:document.getElementById('i-cat2')?.value||'Other',bank:incBank,notes:document.getElementById('e-notes').value,date:incDateVal,month:incTxM,year:incTxY,type:'income'};
+    const incCat=_incCatValue();
+    if(!incCat){toast('Name the new income category');document.getElementById('i-cat-new')?.focus();return;}
+    const data={amount:amt,amtNGN:incAmtNGN,currency:incIsUSD?'USD':'NGN',category:incCat,bank:incBank,notes:document.getElementById('e-notes').value,date:incDateVal,month:incTxM,year:incTxY,type:'income'};
     const freq=document.getElementById('e-recur')?.value;
     if(freq&&!editId)_addRecurring({payee:data.category,amount:amt,incCat:data.category,bank:data.bank,notes:data.notes,frequency:freq,type:'income',date:data.date});
 
@@ -6381,6 +6848,7 @@ async function saveExpense(){
   }
 
   // ── Expense ──
+  if(!document.getElementById('e-cat').value){toast('Pick a category');_qaMark(['e-cat']);document.getElementById('e-cat')?.focus();return;}
   // "+ Add new" category: check everything first, then create it, so a
   // mistake elsewhere in the form doesn't leave an empty category behind.
   if(document.getElementById('e-cat').value===NEW_CAT){
@@ -6423,7 +6891,7 @@ async function saveExpense(){
   // debited in naira; the original price is kept in `fx` for display.
   const entryCur=expIsUSD?'USD':(document.getElementById('e-cur')?.value||'NGN');
   const fxOrig=(!expIsUSD&&entryCur!=='NGN')?{amount:amt,currency:entryCur,rate:expFxRates[entryCur]||0}:null;
-  if(fxOrig&&!fxOrig.rate){toast(`No ${entryCur} rate for that month. Add one in Settings → Data → Advanced → Exchange Rates.`);return;}
+  if(fxOrig&&!fxOrig.rate){toast(`No ${entryCur} rate for that month. Add one in Settings → General → Advanced → Exchange Rates.`);return;}
   const amtB=fxOrig?Math.round(amt*fxOrig.rate):amt; // in the bank's own currency
   // Duplicate guard — same payee + amount + date is almost always a double-tap
   if(!document.getElementById('e-edit-id').value){
@@ -6432,7 +6900,7 @@ async function saveExpense(){
     const _pool=(_ddm===S.expMonth&&_ddy===S.expYear)?S.txns:(cGet(CK.txns(_ddm,_ddy))||[]);
     const _dupBank=document.getElementById('e-bank').value;
     const _dup=_pool.find(t=>t.payee===payee&&t.amount===amtB&&t.date===_dupDate);
-    if(_dup&&!confirm(`Possible duplicate: "${payee}" for ${isUSDCashAccount(_dupBank)?'$'+amtB:fN(amtB)} is already recorded on ${fmtDate(_dupDate)}.\n\nSave anyway?`))return;
+    if(_dup&&!await askSheet(`Possible duplicate: "${payee}" for ${isUSDCashAccount(_dupBank)?'$'+amtB:fN(amtB)} is already recorded on ${fmtDate(_dupDate)}.\n\nSave anyway?`))return;
   }
   const editId=document.getElementById('e-edit-id').value;
   const freq=document.getElementById('e-recur')?.value;
@@ -6552,7 +7020,7 @@ function updateExpFxHint(){
   const rate=getFxRates(+d[1],+d[0])[cur]||0;
   const v=numVal('e-amt');
   const sym=cur==='USD'?'$':'£';
-  h.textContent=rate?(v>0?`≈ ${fN(Math.round(v*rate))} at ${fN(rate)}/${sym}, taken from your naira account`:`Converted at ${fN(rate)}/${sym} for that month`):`No ${cur} rate for that month (Settings → Data → Advanced)`;
+  h.textContent=rate?(v>0?`≈ ${fN(Math.round(v*rate))} at ${fN(rate)}/${sym}, taken from your naira account`:`Converted at ${fN(rate)}/${sym} for that month`):`No ${cur} rate for that month (Settings → General → Advanced)`;
 }
 // Naira value of an expense record, for totals. USD-account expenses store
 // dollars in `amount` and the naira value in `amtNGN`; everything else is
@@ -6655,10 +7123,10 @@ function _renderInvInto(suffix){
       const intLine=interest>0?`<span style="font-size:0.6875rem;color:var(--gold);font-family:var(--mono);margin-left:4px">(+${dispCcy}${isUSD?(interest/fxRate).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):fNum(Math.round(interest))})</span>`:'';
 
       const recBtn=live&&interest>=1
-        ?`<button onclick="event.stopPropagation();openRecordInterest('inv:${jsq(p.key)}')" style="font-size:0.6875rem;padding:2px 8px;border-radius:3px;background:rgba(245,180,40,0.12);border:1px solid rgba(245,180,40,0.35);color:var(--gold);cursor:pointer;margin-right:6px">Record interest</button>`
+        ?`<button onclick="event.stopPropagation();openRecordInterest('inv:${jsAttr(p.key)}')" style="font-size:0.6875rem;padding:2px 8px;border-radius:3px;background:rgba(245,180,40,0.12);border:1px solid rgba(245,180,40,0.35);color:var(--gold);cursor:pointer;margin-right:6px">Record interest</button>`
         :'';
       const liqBtn=sub.assetClass==='fixed_income'&&pNGN>0
-        ?`<div style="margin-top:5px;text-align:right">${recBtn}<button onclick="event.stopPropagation();openLiqModal('${p.key}','${sub.id}')" style="font-size:0.6875rem;padding:2px 8px;border-radius:3px;background:rgba(255,80,80,0.12);border:1px solid rgba(255,80,80,0.3);color:var(--red);cursor:pointer">Liquidate</button></div>`
+        ?`<div style="margin-top:5px;text-align:right">${recBtn}<button onclick="event.stopPropagation();openLiqModal('${jsAttr(p.key)}','${jsAttr(sub.id)}')" style="font-size:0.6875rem;padding:2px 8px;border-radius:3px;background:rgba(255,80,80,0.12);border:1px solid rgba(255,80,80,0.3);color:var(--red);cursor:pointer">Liquidate</button></div>`
         :'';
 
       return{sub,pNGN,projBal,interest,isMatured,html:`
@@ -6668,7 +7136,7 @@ function _renderInvInto(suffix){
             <div style="font-size:0.6875rem;color:var(--text3);margin-top:1px">${sub.startDate?'Since '+fmtDate(sub.startDate):''}${matTag}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;margin-left:10px">
-            <div style="font-size:0.78rem;font-family:var(--mono);color:${p.color}">${maskIf('inv-page',`${dispCcy}${dispTotal}${intLine}`)}</div>
+            <div style="font-size:0.78rem;font-family:var(--mono);color:var(--text)">${maskIf('inv-page',`${dispCcy}${dispTotal}${intLine}`)}</div>
             ${interest>0&&!_isHidden('inv-page')?`<div style="font-size:0.6875rem;color:var(--text3)">${dispCcy}${dispPrincipal} principal</div>`:''}
             ${liqBtn}
           </div>
@@ -6698,10 +7166,10 @@ function _renderInvInto(suffix){
     const editPanels=subs.map((sub,idx)=>{
       const dispBal=isUSD&&sub.principal?'$'+((Number(sub.principal)/fxRate)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):sub.principal?fN(Number(sub.principal)):'—';
       const lbl=isUSD?`$ USD`:'₦ NGN';
-      return`<div id="inv-sub-panel-${p.key}-${sub.id}${s}" style="border:1px solid var(--border);border-radius:var(--rsm);padding:10px;margin-bottom:8px">
+      return`<div id="inv-sub-panel-${esc(p.key)}-${esc(sub.id)}${s}" style="border:1px solid var(--border);border-radius:var(--rsm);padding:10px;margin-bottom:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <input class="ifield" id="inv-sub-label-${p.key}-${sub.id}${s}" value="${esc(sub.label)}" placeholder="Label" style="font-size:0.74rem;padding:4px 8px;flex:1;margin-right:8px">
-          ${subs.length>1?`<button class="txi-del" onclick="removeInvSub('${p.key}','${sub.id}','${s}')" title="Remove this investment">×</button>`:''}
+          <input class="ifield" id="inv-sub-label-${esc(p.key)}-${esc(sub.id)}${s}" value="${esc(sub.label)}" placeholder="Label" style="font-size:0.74rem;padding:4px 8px;flex:1;margin-right:8px">
+          ${subs.length>1?`<button class="txi-del" onclick="removeInvSub('${jsAttr(p.key)}','${jsAttr(sub.id)}','${jsAttr(s)}')" title="Remove this investment">×</button>`:''}
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;padding:6px 8px;background:var(--bg3);border-radius:var(--rsm)">
           <div>
@@ -6709,57 +7177,58 @@ function _renderInvInto(suffix){
             <div style="font-size:0.86rem;font-family:var(--mono);color:var(--accent);font-weight:600">${dispBal}</div>
           </div>
           <div style="display:flex;gap:5px">
-            <button onclick="openInvAdjModal('${p.key}','${sub.id}','inflow')" style="font-size:0.6875rem;padding:3px 7px;border-radius:3px;background:rgba(100,200,100,0.15);border:1px solid rgba(100,200,100,0.3);color:#7dea7d;cursor:pointer">+ Inflow</button>
-            <button onclick="openInvAdjModal('${p.key}','${sub.id}','gain_loss')" style="font-size:0.6875rem;padding:3px 7px;border-radius:3px;background:rgba(200,245,66,0.08);border:1px solid rgba(200,245,66,0.25);color:var(--accent);cursor:pointer">± Gain/Loss</button>
+            <button onclick="openInvAdjModal('${jsAttr(p.key)}','${jsAttr(sub.id)}','inflow')" style="font-size:0.6875rem;padding:3px 7px;border-radius:3px;background:rgba(100,200,100,0.15);border:1px solid rgba(100,200,100,0.3);color:#7dea7d;cursor:pointer">+ Inflow</button>
+            <button onclick="openInvAdjModal('${jsAttr(p.key)}','${jsAttr(sub.id)}','gain_loss')" style="font-size:0.6875rem;padding:3px 7px;border-radius:3px;background:rgba(200,245,66,0.08);border:1px solid rgba(200,245,66,0.25);color:var(--accent);cursor:pointer">± Gain/Loss</button>
+            <button onclick="openInvAdjModal('${jsAttr(p.key)}','${jsAttr(sub.id)}','set')" style="font-size:0.6875rem;padding:3px 7px;border-radius:3px;background:var(--bg2);border:1px solid var(--border2);color:var(--text);cursor:pointer">Set balance</button>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-          <select class="sfield" aria-label="Asset class" id="inv-sub-ac-${p.key}-${sub.id}${s}" style="flex:1;font-size:0.72rem;padding:5px 8px" onchange="toggleSubFIFields('${p.key}','${sub.id}','${s}')">
+          <select class="sfield" aria-label="Asset class" id="inv-sub-ac-${esc(p.key)}-${esc(sub.id)}${s}" style="flex:1;font-size:0.72rem;padding:5px 8px" onchange="toggleSubFIFields('${jsAttr(p.key)}','${jsAttr(sub.id)}','${jsAttr(s)}')">
             <option value="equity"${sub.assetClass!=='fixed_income'?' selected':''}>Equity</option>
             <option value="fixed_income"${sub.assetClass==='fixed_income'?' selected':''}>Fixed Income</option>
           </select>
         </div>
-        <div id="inv-sub-fi-${p.key}-${sub.id}${s}" style="${sub.assetClass==='fixed_income'?'':'display:none'}">
+        <div id="inv-sub-fi-${esc(p.key)}-${esc(sub.id)}${s}" style="${sub.assetClass==='fixed_income'?'':'display:none'}">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
-            <div class="ig" style="margin-bottom:0"><label class="ilabel">Annual Rate (%)</label><input class="ifield" type="text" id="inv-sub-rate-${p.key}-${sub.id}${s}" placeholder="e.g. 18" value="${sub.rate||''}" style="font-size:0.8rem;padding:6px 10px"></div>
-            <div class="ig" style="margin-bottom:0"><label class="ilabel">Interest is added</label><select class="sfield" id="inv-sub-ct-${p.key}-${sub.id}${s}" style="font-size:0.75rem;padding:6px 8px" onchange="toggleSubFIFields('${p.key}','${sub.id}','${s}')">
+            <div class="ig" style="margin-bottom:0"><label class="ilabel">Annual Rate (%)</label><input class="ifield" type="text" id="inv-sub-rate-${esc(p.key)}-${esc(sub.id)}${s}" placeholder="e.g. 18" value="${esc(sub.rate||'')}" style="font-size:0.8rem;padding:6px 10px"></div>
+            <div class="ig" style="margin-bottom:0"><label class="ilabel">Interest is added</label><select class="sfield" id="inv-sub-ct-${esc(p.key)}-${esc(sub.id)}${s}" style="font-size:0.75rem;padding:6px 8px" onchange="toggleSubFIFields('${jsAttr(p.key)}','${jsAttr(sub.id)}','${jsAttr(s)}')">
               <option value="daily_accrual"${(sub.compoundType||'daily_accrual')==='daily_accrual'?' selected':''}>End of each month</option>
               <option value="daily_compound"${sub.compoundType==='daily_compound'?' selected':''}>Every day (compounds)</option>
             </select></div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            <div class="ig" style="margin-bottom:0"><label class="ilabel">Start Date</label><input class="ifield" type="date" id="inv-sub-start-${p.key}-${sub.id}${s}" value="${sub.startDate||''}" style="font-size:0.78rem;padding:5px 8px"></div>
-            <div id="inv-sub-mat-row-${p.key}-${sub.id}${s}" class="ig" style="margin-bottom:0;${sub.assetClass==='fixed_income'&&(sub.compoundType||'daily_accrual')==='daily_accrual'?'':'display:none'}"><label class="ilabel">Maturity</label><input class="ifield" type="date" id="inv-sub-mat-${p.key}-${sub.id}${s}" value="${sub.maturityDate||''}" style="font-size:0.78rem;padding:5px 8px"></div>
+            <div class="ig" style="margin-bottom:0"><label class="ilabel">Start Date</label><input class="ifield" type="date" id="inv-sub-start-${esc(p.key)}-${esc(sub.id)}${s}" value="${esc(sub.startDate||'')}" style="font-size:0.78rem;padding:5px 8px"></div>
+            <div id="inv-sub-mat-row-${esc(p.key)}-${esc(sub.id)}${s}" class="ig" style="margin-bottom:0;${sub.assetClass==='fixed_income'&&(sub.compoundType||'daily_accrual')==='daily_accrual'?'':'display:none'}"><label class="ilabel">Maturity</label><input class="ifield" type="date" id="inv-sub-mat-${esc(p.key)}-${esc(sub.id)}${s}" value="${esc(sub.maturityDate||'')}" style="font-size:0.78rem;padding:5px 8px"></div>
           </div>
         </div>
       </div>`;
     }).join('');
 
     const canAddSub=subs.length<5;
-    const addSubBtn=canAddSub?`<button class="btn btn-g btn-full" style="font-size:0.72rem;padding:5px" onclick="addInvSub('${p.key}','${s}')">+ Add Investment</button>`:`<div style="font-size:0.6875rem;color:var(--text3);text-align:center;padding:4px">Maximum 5 investments per platform</div>`;
+    const addSubBtn=canAddSub?`<button class="btn btn-g btn-full" style="font-size:0.72rem;padding:5px" onclick="addInvSub('${jsAttr(p.key)}','${jsAttr(s)}')">+ Add Investment</button>`:`<div style="font-size:0.6875rem;color:var(--text3);text-align:center;padding:4px">Maximum 5 investments per platform</div>`;
 
-    const editSection=!live?"":`<div id="inv-edit-panel-${p.key}${s}" onclick="event.stopPropagation()" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+    const editSection=!live?"":`<div id="inv-edit-panel-${esc(p.key)}${s}" onclick="event.stopPropagation()" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
       <div style="font-size:0.68rem;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px">Edit ${esc(p.label)}</div>
-      <div style="margin-bottom:8px;display:flex;align-items:center;gap:8px"><span class="ilabel" style="font-size:0.6875rem;margin:0;flex:1">Logo</span><button class="btn btn-g btn-sm" style="padding:3px 8px;font-size:0.6875rem" onclick="pickLogo('platform','${p.key}')">Upload a logo</button>${p.logo?`<button class="btn btn-g btn-sm" style="padding:3px 8px;font-size:0.6875rem" onclick="updatePlatLogo('${p.key}','');renderInvestments()">↺ Standard</button>`:''}</div>
-      <div id="inv-sub-list-${p.key}${s}">${editPanels}</div>
+      <div style="margin-bottom:8px;display:flex;align-items:center;gap:8px"><span class="ilabel" style="font-size:0.6875rem;margin:0;flex:1">Logo</span><button class="btn btn-g btn-sm" style="padding:3px 8px;font-size:0.6875rem" onclick="pickLogo('platform','${jsAttr(p.key)}')">Upload a logo</button>${p.logo?`<button class="btn btn-g btn-sm" style="padding:3px 8px;font-size:0.6875rem" onclick="updatePlatLogo('${jsAttr(p.key)}','');renderInvestments()">↺ Standard</button>`:''}</div>
+      <div id="inv-sub-list-${esc(p.key)}${s}">${editPanels}</div>
       ${addSubBtn}
-      <button class="txi-del" onclick="removePlatform('${p.key}')" style="margin-top:10px;width:100%;text-align:center;padding:4px;font-size:0.6875rem;color:var(--text3)">Remove platform</button>
+      <button class="txi-del" onclick="removePlatform('${jsAttr(p.key)}')" style="margin-top:10px;width:100%;text-align:center;padding:4px;font-size:0.6875rem;color:var(--text3)">Remove platform</button>
     </div>`;
 
-    return`<div class="card" style="margin-bottom:8px;${live?"cursor:pointer":""}" ${live?`onclick="toggleInvEdit('${p.key}','${s}')"`:""}>
+    return`<div class="card" style="margin-bottom:8px;${live?"cursor:pointer":""}" ${live?`onclick="toggleInvEdit('${jsAttr(p.key)}','${jsAttr(s)}')"`:""}>
       <div style="display:flex;align-items:center;gap:10px">
-        <div id="inv-logo-th-${p.key}${s}" style="flex-shrink:0">${platformLogoEl(p.key,p.color,26)}</div>
+        <div id="inv-logo-th-${esc(p.key)}${s}" style="flex-shrink:0">${platformLogoEl(p.key,p.color,26)}</div>
         <div style="flex:1;min-width:0">
           <div class="pname">${esc(p.label)}${badge}${intBadge}${maturedBadge}${subCount}</div>
           <div class="ppct">${pct}%</div>
         </div>
         <div style="text-align:right;flex-shrink:0">
-          <div class="pval" style="color:${platformNGN?p.color:'var(--text3)'}">${platformNGN?maskIf('inv-page',dispMainVal):'—'}</div>
-          ${intNote&&!_isHidden('inv-page')?`<div style="font-size:0.6875rem;color:var(--gold);font-family:var(--mono)${live?`;cursor:pointer" onclick="event.stopPropagation();openRecordInterest('inv:${jsq(p.key)}')" title="Record this interest now`:``}">${intNote}</div>`:''}
-          <div onclick="event.stopPropagation();drillDownInvPlatform('${p.key}')" style="font-size:0.6875rem;color:var(--text3);margin-top:2px;cursor:pointer">Activity ›</div>
+          <div class="pval" style="color:${platformNGN?'var(--text)':'var(--text3)'}">${platformNGN?maskIf('inv-page',dispMainVal):'—'}</div>
+          ${intNote&&!_isHidden('inv-page')?`<div style="font-size:0.6875rem;color:var(--gold);font-family:var(--mono)${live?`;cursor:pointer" onclick="event.stopPropagation();openRecordInterest('inv:${jsAttr(p.key)}')" title="Record this interest now`:``}">${intNote}</div>`:''}
+          <div onclick="event.stopPropagation();drillDownInvPlatform('${jsAttr(p.key)}')" style="font-size:0.6875rem;color:var(--text3);margin-top:2px;cursor:pointer">Activity ›</div>
         </div>
       </div>
-      ${subs.length>0?`<div id="inv-sub-display-${p.key}${s}" style="display:none;margin-top:4px">${subRows.map(r=>r.html).join('')}</div>`:''}
+      ${subs.length>0?`<div id="inv-sub-display-${esc(p.key)}${s}" style="display:none;margin-top:4px">${subRows.map(r=>r.html).join('')}</div>`:''}
       ${editSection}
     </div>`;
   }
@@ -6851,11 +7320,11 @@ function addInvSub(pKey, suffix){
   },50);
 }
 
-function removeInvSub(pKey, subId, suffix){
+async function removeInvSub(pKey, subId, suffix){
   if(!_invIsLiveMonth(S.cashMonth,S.cashYear)){toast("Switch to the current month to edit investments");return;}
   const subs=getSubsForPlatform(pKey);
   if(subs.length<=1){toast('A platform must have at least one investment');return;}
-  if(!confirm('Remove this investment?')) return;
+  if(!await askSheet('Remove this investment?')) return;
   const updated=subs.filter(s=>s.id!==subId);
   saveSubsForPlatform(pKey,updated);
   renderInvestments();
@@ -6882,12 +7351,13 @@ function openInvAdjModal(pKey, subId, type){
   const fxRates=getFxRates(m,y);
   const fxRate=isUSD?(fxRates.USD||1600):1;
   const curBal=isUSD?'$'+((Number(sub.principal)||0)/fxRate).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):fN(Number(sub.principal)||0);
-  const titles={inflow:'Record Inflow',gain_loss:'Record Gain / Loss'};
+  const titles={inflow:'Record Inflow',gain_loss:'Record Gain / Loss',set:'Set balance'};
   const descs={
     inflow:`Adding new money to <strong>${esc(sub.label)}</strong>. Current balance: ${curBal}.`,
     gain_loss:`Enter a positive number for a gain, negative for a loss.<br>Current balance: ${curBal}.`,
+    set:`What is <strong>${esc(sub.label)}</strong> worth today? The difference from ${curBal} is recorded as a gain or loss.`,
   };
-  const amtLabels={inflow:`Amount (${isUSD?'$':'₦'})`,gain_loss:`Amount (${isUSD?'$':'₦'}) — negative = loss`};
+  const amtLabels={inflow:`Amount (${isUSD?'$':'₦'})`,gain_loss:`Amount (${isUSD?'$':'₦'}) — negative = loss`,set:`Balance today (${isUSD?'$':'₦'})`};
   document.getElementById('inv-adj-title').textContent=titles[type];
   document.getElementById('inv-adj-desc').innerHTML=descs[type];
   document.getElementById('inv-adj-amt-label').textContent=amtLabels[type];
@@ -6912,7 +7382,7 @@ async function applyInvAdjust(){
   if(!_adjPKey||!_adjSubId||!_adjType) return;
   const rawAmt=_evalExpr(document.getElementById('inv-adj-amount').value);
   const amt=parseFloat(rawAmt);
-  if(isNaN(amt)||amt===0){toast('Enter a valid amount');return;}
+  if(isNaN(amt)||(amt===0&&_adjType!=='set')||(_adjType==='set'&&amt<0)){toast('Enter a valid amount');return;}
   const date=document.getElementById('inv-adj-date').value||todayStr();
   const notes=document.getElementById('inv-adj-notes').value.trim();
   const p=PLATFORMS.find(pl=>pl.key===_adjPKey);
@@ -6927,7 +7397,9 @@ async function applyInvAdjust(){
   const sub=subs[subIdx];
   const prevPrincipal=Number(sub.principal)||0;
   let newPrincipal;
-  if(_adjType==='gain_loss'){
+  if(_adjType==='set'){
+    newPrincipal=Math.max(0,amtNGN);
+  } else if(_adjType==='gain_loss'){
     newPrincipal=Math.max(0,prevPrincipal+amtNGN);
   } else {
     // inflow — always positive
@@ -6965,7 +7437,7 @@ async function applyInvAdjust(){
 
   const sign=amtNGN>=0?'+':'';
   const dispAmt=isUSD?`${sign}$${Math.abs(amt).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:`${sign}₦${fNum(Math.abs(amtNGN))}`;
-  const label=_adjType==='inflow'?'Inflow':amtNGN>=0?'Gain':'Loss';
+  const label=_adjType==='set'?'Balance set':_adjType==='inflow'?'Inflow':amtNGN>=0?'Gain':'Loss';
   closeMod('inv-adj-modal');
   toast(`${label}: ${dispAmt} applied${srcAcct?' · '+srcAcct+' debited':''}`);
   haptic([8,40,8]);
@@ -6989,8 +7461,8 @@ function setLiqDest(dest){
     // All platforms except the one being liquidated; filter to allow sub selection
     const opts=PLATFORMS.filter(pl=>pl.key!==_liqPKey).map(pl=>{
       const subs=getSubsForPlatform(pl.key);
-      if(subs.length<=1) return`<option value="${pl.key}|0">${pl.label} — ${subs[0]?subs[0].label:'Investment 1'}</option>`;
-      return subs.map((sb,i)=>`<option value="${pl.key}|${i}">${pl.label} — ${sb.label}</option>`).join('');
+      if(subs.length<=1) return`<option value="${esc(pl.key)}|0">${pl.label} — ${subs[0]?subs[0].label:'Investment 1'}</option>`;
+      return subs.map((sb,i)=>`<option value="${esc(pl.key)}|${i}">${pl.label} — ${sb.label}</option>`).join('');
     }).join('');
     bankSel.innerHTML=opts||'<option value="">No other platforms</option>';
   }
@@ -7061,7 +7533,7 @@ async function confirmLiquidation(){
   // A partial cash-out only takes what was cashed out; the rest stays invested.
   // (Before v4.7 the whole principal was zeroed whatever the amount.)
   const remaining=Math.max(0,pNGN-amtNGN);
-  if(remaining>0&&!confirm(`Cash out ${fN(amtNGN)} and leave ${fN(remaining)} invested in ${sub.label}?`))return;
+  if(remaining>0&&!await askSheet(`Cash out ${fN(amtNGN)} and leave ${fN(remaining)} invested in ${sub.label}?`))return;
 
   subs[subIdx]={...sub,principal:remaining};
   addInvMovement(_liqPKey,-(pNGN-remaining),date,'Cash-out');   // for the interest history
@@ -7222,7 +7694,7 @@ async function renderInvTrend(suffix){
         const xp=x.getPixelForValue(i);
         const yp=y.getPixelForValue(val);
         const lbl=(val/1e6).toFixed(2)+'M';
-        c.font='bold 8px DM Mono, monospace';
+        c.font='bold 8px "Source Serif 4", Georgia, serif';
         c.fillStyle='#c8f542';
         c.textAlign='center';
         c.fillText(lbl,xp,yp-7);
@@ -7232,7 +7704,7 @@ async function renderInvTrend(suffix){
     S[chartKey]=new Chart(ctx,{
       type:'line',
       data:{labels:data.map(d=>d.label),datasets:[{data:data.map(d=>d.total),borderColor:'#c8f542',backgroundColor:'rgba(200,245,66,0.06)',borderWidth:2,pointBackgroundColor:'#c8f542',pointRadius:4,tension:0.3,fill:true}]},
-      options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#12122a',borderColor:'#1f1f3a',borderWidth:1,callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#3a3a6a',font:{family:'DM Mono',size:9}},border:{display:false}},y:{display:false}}},
+      options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#12122a',borderColor:'#1f1f3a',borderWidth:1,callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#3a3a6a',font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false}}},
       plugins:[datalabelsPlugin]
     });
   }catch(e){console.error('invTrend error',e);}
@@ -7261,7 +7733,7 @@ function renderCashPage(){
     // Interest earned and not yet added, from the account's day-by-day balance.
     const projInt=ci&&ci.interestRate&&live?_cashUnrealised(b).amount:0;
     const _daily=ci&&ci.compoundType==='daily_compound';
-    const intProjection=projInt>0.5?`<div style="font-size:0.6875rem;color:var(--gold);margin-top:1px;cursor:pointer" onclick="event.stopPropagation();openRecordInterest('cash:${jsq(b)}')" title="Record this interest now">${_daily
+    const intProjection=projInt>0.5?`<div style="font-size:0.6875rem;color:var(--gold);margin-top:1px;cursor:pointer" onclick="event.stopPropagation();openRecordInterest('cash:${jsAttr(b)}')" title="Record this interest now">${_daily
       ?`incl. ~${_fmtAcctAmt('cash:'+b,projInt)} interest this month (compounds daily)`
       :ci.maturityDate?`~${_fmtAcctAmt('cash:'+b,projInt)} interest so far, paid at maturity (${fmtDate(ci.maturityDate)})`
       :`+~${_fmtAcctAmt('cash:'+b,projInt)} earned this month, added ${fmtDate(_lastDay)}`}</div>`:'';
@@ -7272,9 +7744,9 @@ function renderCashPage(){
     } else {
       dispVal=fmtCur(val,cur,m,y);
     }
-    return`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;cursor:pointer;${i<ACCTS.length-1?'border-bottom:1px solid var(--border)':''}" onclick="drillDownAccount('${jsq(b)}')">
+    return`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;cursor:pointer;${i<ACCTS.length-1?'border-bottom:1px solid var(--border)':''}" onclick="drillDownAccount('${jsAttr(b)}')">
       <div style="display:flex;align-items:center;gap:8px;min-width:0">${bankLogoEl(b,26)}<div style="min-width:0"><div style="font-size:0.82rem;font-weight:600">${esc(b)}${intInfo} <span style="font-size:0.6875rem;color:var(--text3)">›</span></div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono);margin-top:1px">${pct}%</div>${_isHidden('cash-page')?'':intProjection}</div></div>
-      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0"><div style="font-family:var(--mono);font-size:0.9rem;color:${val?'var(--blue)':'var(--text3)'}">${val?maskIf('cash-page',dispVal):'—'}</div><button class="acct-edit-btn" title="Edit ${esc(b)}" onclick="event.stopPropagation();openAcctEdit('${jsq(b)}')">✎</button></div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0"><div style="font-family:var(--mono);font-size:0.9rem;color:${val?'var(--blue)':'var(--text3)'}">${val?maskIf('cash-page',dispVal):'—'}</div><button class="acct-edit-btn" title="Edit ${esc(b)}" onclick="event.stopPropagation();openAcctEdit('${jsAttr(b)}')">✎</button></div>
     </div>`;
   }).join(''):'<div class="empty">No accounts yet. Tap <b>+ Add accounts</b> below.</div>';
 }
@@ -7294,28 +7766,28 @@ function openAcctEdit(name){
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
       <div id="acct-logo-th">${bankLogoEl(name,34)}</div>
       <div style="flex:1;min-width:0;font-size:0.7rem;color:var(--text2)">${usd?'Held in US dollars':'Held in naira'}</div>
-      <button class="btn btn-g btn-sm" style="padding:4px 10px;font-size:0.6875rem" onclick="pickLogo('bank','${jsq(name)}')">Logo</button>
-      ${own?`<button class="btn btn-g btn-sm" style="padding:4px 10px;font-size:0.6875rem" onclick="setCashLogo('${jsq(name)}','');renderCashPage();openAcctEdit('${jsq(name)}')" title="Use the standard logo">↺</button>`:''}
+      <button class="btn btn-g btn-sm" style="padding:4px 10px;font-size:0.6875rem" onclick="pickLogo('bank','${jsAttr(name)}')">Logo</button>
+      ${own?`<button class="btn btn-g btn-sm" style="padding:4px 10px;font-size:0.6875rem" onclick="setCashLogo('${jsAttr(name)}','');renderCashPage();openAcctEdit('${jsAttr(name)}')" title="Use the standard logo">↺</button>`:''}
     </div>
     <div class="ig" style="margin-bottom:12px">
       <label class="ilabel">Balance at the end of ${MONTHS[m-1]} ${y} (${usd?'$':'₦'})</label>
-      <input class="ifield" type="text" id="acct-bal" inputmode="decimal" value="${bal!=null&&bal!==''?bal:''}" placeholder="0">
+      <input class="ifield" type="text" id="acct-bal" inputmode="decimal" value="${esc(bal!=null&&bal!==''?bal:'')}" placeholder="0">
       <div style="font-size:0.6875rem;color:var(--text3);margin-top:3px">To correct the balance to match your bank. Later months move by the same amount.</div>
     </div>
     <div style="font-size:0.72rem;font-weight:700;margin:4px 0 8px">Interest</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <div class="ig" style="margin-bottom:8px"><label class="ilabel">Rate (% a year)</label><input class="ifield" type="text" id="acct-rate" inputmode="decimal" placeholder="None" value="${ci.interestRate||''}"></div>
-      <div class="ig" style="margin-bottom:8px"><label class="ilabel">Counts from</label><input class="ifield" type="date" id="acct-start" value="${ci.startDate||(ci.interestRate?'':firstOfMonth)}"></div>
+      <div class="ig" style="margin-bottom:8px"><label class="ilabel">Rate (% a year)</label><input class="ifield" type="text" id="acct-rate" inputmode="decimal" placeholder="None" value="${esc(ci.interestRate||'')}"></div>
+      <div class="ig" style="margin-bottom:8px"><label class="ilabel">Counts from</label><input class="ifield" type="date" id="acct-start" value="${esc(ci.startDate||(ci.interestRate?'':firstOfMonth))}"></div>
     </div>
     <div class="ig" style="margin-bottom:8px"><label class="ilabel">Interest is added</label><select class="sfield" id="acct-ct">
       <option value="daily_accrual"${ci.compoundType!=='daily_compound'?' selected':''}>At the end of each month</option>
       <option value="daily_compound"${ci.compoundType==='daily_compound'?' selected':''}>Every day (compounds)</option>
     </select></div>
-    <div class="ig" style="margin-bottom:6px"><label class="ilabel">Maturity date (optional)</label><input class="ifield" type="date" id="acct-mat" value="${ci.maturityDate||''}"></div>
+    <div class="ig" style="margin-bottom:6px"><label class="ilabel">Maturity date (optional)</label><input class="ifield" type="date" id="acct-mat" value="${esc(ci.maturityDate||'')}"></div>
     <div style="font-size:0.6875rem;color:var(--text3);line-height:1.5;margin-bottom:14px">Interest is worked out on what ${esc(name)} held each day, from its balance and the money moved in and out since the date above. <b>Every day</b>: the interest joins the balance daily and earns interest itself, so the balance you see grows each day. <b>End of each month</b>: it's added on the last day of the month. Either way each month's interest is saved as one Interest Income entry on the month's last day. With a maturity date it builds until then instead, and you record it when it's paid.</div>
     <button class="btn btn-p btn-full" style="font-weight:700" onclick="saveAcctEdit()">Save</button>
-    <button class="btn btn-g btn-full" style="margin-top:8px" onclick="closeMod('acct-modal');drillDownAccount('${jsq(name)}')">View history</button>
-    <button class="btn btn-d btn-full" style="margin-top:14px" onclick="removeCashAccount('${jsq(name)}')">Remove ${esc(name)}</button>`;
+    <button class="btn btn-g btn-full" style="margin-top:8px" onclick="closeMod('acct-modal');drillDownAccount('${jsAttr(name)}')">View history</button>
+    <button class="btn btn-d btn-full" style="margin-top:14px" onclick="removeCashAccount('${jsAttr(name)}')">Remove ${esc(name)}</button>`;
   openMod('acct-modal');
   setTimeout(()=>initNumInputs(document.getElementById('acct-modal')),50);
 }
@@ -7355,7 +7827,9 @@ async function saveAcctEdit(){
 // this one) at the end, so any month of any year can be reached.
 function _monthStrip(m,y,fn){
   const cy=appNow().getFullYear();
-  let h=`<div class="mpill mpill-yr" onclick="${fn}(12,${y-1})">‹ ${y-1}</div>`;
+  // X17: no "‹ 2025" for someone whose records start this year.
+  let first=cy;try{first=Math.min(..._dataYears());}catch(e){}
+  let h=y-1>=first?`<div class="mpill mpill-yr" onclick="${fn}(12,${y-1})">‹ ${y-1}</div>`:'';
   for(let mo=1;mo<=12;mo++)h+=`<div class="mpill ${mo===m?'active':''}" onclick="${fn}(${mo},${y})">${MS[mo-1]}${mo===m&&y!==cy?' '+String(y).slice(2):''}</div>`;
   if(y<cy)h+=`<div class="mpill mpill-yr" onclick="${fn}(1,${y+1})">${y+1} ›</div>`;
   return h;
@@ -7388,8 +7862,8 @@ async function changeCashMonth(m,y){
   }
   startRealtimeListeners();
 }
-function removeCashAccount(name){
-  if(!confirm(`Remove ${name} from your accounts? Its past entries and balances stay in your history.`))return;
+async function removeCashAccount(name){
+  if(!await askSheet(`Remove ${name} from your accounts? Its past entries and balances stay in your history.`))return;
   setCashAccounts(getCashAccounts().filter(a=>a!==name));
   closeMod('acct-modal');toast(`${name} removed`);renderCashPage();renderDashboard();
 }
@@ -7453,7 +7927,7 @@ function _debGroupHTML(g,cur,m,y){
     ${open?`<div style="margin-top:8px;border-left:2px solid var(--border);padding-left:9px">
       ${g.items.map(({d,idx})=>_debCardHTML(d,idx,cur,m,y,true)).join('')}
     </div>
-    <button class="btn btn-g btn-sm" style="margin-top:9px" onclick="event.stopPropagation();openAddDebt('${first.id||g.items[0].idx}')">+ Add another debt for ${esc(g.name)}</button>`:''}
+    <button class="btn btn-g btn-sm" style="margin-top:9px" onclick="event.stopPropagation();openAddDebt('${jsAttr(first.id||g.items[0].idx)}')">+ Add another debt for ${esc(g.name)}</button>`:''}
   </div>`;
 }
 // Which debtor groups are expanded (this device only).
@@ -7478,24 +7952,24 @@ function _debCardHTML(d,idx,cur,m,y,inGroup){
   const sub=inGroup
     ? `${d.date?fmtDate(d.date):''}${d.notes?' · '+esc(d.notes):''}`
     : `${esc(d.category)} · ${d.currency} ${fNum(d.amount)}${d.date?' · '+fmtDate(d.date):''}`;
-  return `<div class="${inGroup?'':'dc'}" style="cursor:pointer;${inGroup?'padding:7px 0;border-bottom:1px solid var(--border);':''}${settled&&expectRepay?'opacity:0.45':''}" onclick="drillDownDebtor('${rid}')">
+  return `<div class="${inGroup?'':'dc'}" style="cursor:pointer;${inGroup?'padding:7px 0;border-bottom:1px solid var(--border);':''}${settled&&expectRepay?'opacity:0.45':''}" onclick="drillDownDebtor('${jsAttr(rid)}')">
     <div class="dc-top">
       <div><div class="${inGroup?'dc-sub':'dc-name'}" style="${inGroup?'font-weight:600;color:var(--text)':''}">${title}</div><div class="dc-sub">${sub}</div></div>
       <div class="badge ${!expectRepay?'bgold':settled?'bg':'br'}">${!expectRepay?'Write-off':settled?'Settled':owedDisp+' due'}</div>
     </div>
     ${inGroup?'':`<div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px">
       <div style="font-size:0.6875rem;color:var(--text2)">Expecting repayment</div>
-      <div onclick="event.stopPropagation();toggleRepay('${rid}',${!expectRepay})" style="width:36px;height:20px;border-radius:10px;background:${expectRepay?'var(--accent)':'var(--border2)'};position:relative;cursor:pointer;transition:background 0.2s;flex-shrink:0">
+      <div onclick="event.stopPropagation();toggleRepay('${jsAttr(rid)}',${!expectRepay})" style="width:36px;height:20px;border-radius:10px;background:${expectRepay?'var(--accent)':'var(--border2)'};position:relative;cursor:pointer;transition:background 0.2s;flex-shrink:0">
         <div style="position:absolute;top:2px;${expectRepay?'right:2px':'left:2px'};width:16px;height:16px;border-radius:50%;background:${expectRepay?'var(--bg)':'var(--text3)'};transition:all 0.2s"></div>
       </div>
     </div>`}
     ${expectRepay&&!settled?`<div class="prog" style="margin-top:8px"><div class="pf ok" style="width:${Math.min(pct,100)}%"></div></div>`:''}
     ${!inGroup&&d.notes?`<div style="font-size:0.6875rem;color:var(--text2);margin-top:5px">${esc(d.notes)}</div>`:''}
     <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
-      ${expectRepay&&!settled?`<button class="btn btn-g btn-sm" onclick="event.stopPropagation();recordPmt('${rid}',${d.amount},${d.paid||0},${d.rate||DEF_RATES[d.currency]||1})">Record Payment</button>`:''}
-      ${inGroup?'':`<button class="btn btn-g btn-sm" onclick="event.stopPropagation();openAddDebt('${rid}')">+ Add Debt</button>`}
-      <button class="btn btn-g btn-sm" onclick="event.stopPropagation();openEditDeb('${rid}')">Edit</button>
-      <button class="btn btn-d btn-sm" onclick="event.stopPropagation();removeDeb('${rid}')">Remove</button>
+      ${expectRepay&&!settled?`<button class="btn btn-g btn-sm" onclick="event.stopPropagation();recordPmt('${jsAttr(rid)}',${d.amount},${d.paid||0},${d.rate||DEF_RATES[d.currency]||1})">Record Payment</button>`:''}
+      ${inGroup?'':`<button class="btn btn-g btn-sm" onclick="event.stopPropagation();openAddDebt('${jsAttr(rid)}')">+ Add Debt</button>`}
+      <button class="btn btn-g btn-sm" onclick="event.stopPropagation();openEditDeb('${jsAttr(rid)}')">Edit</button>
+      <button class="btn btn-d btn-sm" onclick="event.stopPropagation();removeDeb('${jsAttr(rid)}')">Remove</button>
     </div>
   </div>`;
 }
@@ -7520,8 +7994,8 @@ function _populateDebAcct(selectedVal=''){
     accts.map(a=>`<option value="${esc(a)}"${a===selectedVal?' selected':''}>${esc(a)}</option>`).join('');
 }
 function openDebMod(){
-  document.getElementById('deb-mod-title').textContent='Add Debtor';
-  document.getElementById('deb-save').textContent='Add Debtor';
+  document.getElementById('deb-mod-title').textContent='Someone owes me';
+  document.getElementById('deb-save').textContent='Someone owes me';
   document.getElementById('d-eid').value='';
   ['d-name','d-amt','d-paid','d-rate','d-notes'].forEach(i=>document.getElementById(i).value='');
   document.getElementById('d-cur').value='NGN';
@@ -7529,12 +8003,17 @@ function openDebMod(){
   document.getElementById('d-date').value=todayStr();
   const adjWrap=document.getElementById('d-adjust-wrap');if(adjWrap)adjWrap.style.display='none';
   const adjChk=document.getElementById('d-adjust-cash');if(adjChk)adjChk.checked=false;
-  _populateDebAcct('');
+  // X17: lending money usually leaves an account, so start on the first one
+  // ("None" is still there) rather than silently moving no balance.
+  _populateDebAcct(getCashAccounts()[0]||'');
+  _debRateVis();
   openMod('deb-modal');
 }
+// The exchange rate only matters for a debt in dollars or pounds (X17).
+function _debRateVis(){const c=document.getElementById('d-cur')?.value,w=document.getElementById('d-rate-wrap');if(w)w.style.display=c&&c!=='NGN'?'block':'none';}
 function openEditDeb(id){
   const d=S.debtors.find(x=>x.id===id);if(!d) return;
-  document.getElementById('deb-mod-title').textContent='Edit Debtor';
+  document.getElementById('deb-mod-title').textContent='Edit amount owed';
   document.getElementById('deb-save').textContent='Update';
   document.getElementById('d-eid').value=id;
   document.getElementById('d-name').value=d.name||'';
@@ -7548,12 +8027,14 @@ function openEditDeb(id){
   const adjWrap=document.getElementById('d-adjust-wrap');if(adjWrap)adjWrap.style.display='block';
   const adjChk=document.getElementById('d-adjust-cash');if(adjChk)adjChk.checked=false;
   _populateDebAcct(d.disbursedFrom||'');
+  _debRateVis();
   openMod('deb-modal');
 }
 async function saveDebtor(){
   if(S.saving) return;const name=document.getElementById('d-name').value.trim();const amt=numVal('d-amt');if(!name||!amt){toast('Name and amount required');return;}
   S.saving=true;const btn=document.getElementById('deb-save');btn.textContent='Saving…';btn.disabled=true;setSyncStatus('syncing');
-  const cur=document.getElementById('d-cur').value,paid=numVal('d-paid')||0,rateIn=numVal('d-rate'),rate=isNaN(rateIn)?(DEF_RATES[cur]||1):rateIn,bal=amt-paid,eid=document.getElementById('d-eid').value;
+  const _dd=(document.getElementById('d-date')?.value||todayStr()).split('-').map(Number);
+  const cur=document.getElementById('d-cur').value,paid=numVal('d-paid')||0,rateIn=numVal('d-rate'),rate=isNaN(rateIn)?(cur==='NGN'?1:(getFxRates(_dd[1],_dd[0])[cur]||DEF_RATES[cur]||1)):rateIn,bal=amt-paid,eid=document.getElementById('d-eid').value;
   const disbAcct=document.getElementById('d-acct')?.value||'';
   const txDate=document.getElementById('d-date')?.value||todayStr();
   const data={name,currency:cur,amount:amt,paid,balance:bal,rate,ngnBalance:bal*rate,category:document.getElementById('d-type').value,notes:document.getElementById('d-notes').value,date:txDate,expectRepayment:true,disbursedFrom:disbAcct};
@@ -7612,7 +8093,7 @@ async function saveDebtor(){
     closeMod('deb-modal');toast(eid?'Updated':'Debtor added — account balance updated');haptic([8,40,8]);setSyncStatus('synced');await loadDebtors();renderDebtors();
   }
   catch(e){toast('Error saving');setSyncStatus('error');}
-  finally{S.saving=false;btn.textContent=document.getElementById('d-eid').value?'Update':'Add Debtor';btn.disabled=false;}
+  finally{S.saving=false;btn.textContent=document.getElementById('d-eid').value?'Update':'Save';btn.disabled=false;}
 }
 // ── ADD ANOTHER DEBT UNDER THE SAME OBLIGOR ───────────────────────────────
 // Each debt is its own record (one Firestore doc) so it carries its own
@@ -7635,7 +8116,7 @@ function openAddDebt(id){
       <input class="ifield" type="date" id="ad-date" value="${todayStr()}"></div>
     <div class="ig"><label class="ilabel">Note</label>
       <input class="ifield" type="text" id="ad-note" placeholder="Optional"></div>
-    <button class="btn btn-p btn-full" id="ad-save" onclick="_doAddDebt('${id}')">Add debt</button>`;
+    <button class="btn btn-p btn-full" id="ad-save" onclick="_doAddDebt('${jsAttr(id)}')">Add debt</button>`;
   openMod('drill-modal');
   setTimeout(()=>initNumInputs(document.getElementById('drill-body')),80);
 }
@@ -7685,7 +8166,7 @@ async function recordPmt(id,amt,paid,rate){
       <select class="sfield" id="rp-bank"><option value="">— Don't credit —</option>${cashOpts}</select></div>
     <div class="ig"><label class="ilabel">Date</label>
       <input class="ifield" type="date" id="rp-date" value="${todayStr()}"></div>
-    <button class="btn btn-p btn-full" id="rp-save" onclick="_doRecordPmt('${id}',${amt},${paid},${rate})">Save Payment</button>
+    <button class="btn btn-p btn-full" id="rp-save" onclick="_doRecordPmt('${jsAttr(id)}',${amt},${paid},${rate})">Save Payment</button>
   `;
   openMod('drill-modal');
   setTimeout(()=>document.getElementById('rp-amt')?.focus(),200);
@@ -7738,11 +8219,11 @@ function _debtCashDelta(d,amt,bank){
 }
 async function removeDeb(id){
   const d=S.debtors.find(x=>x.id===id);if(!d)return;
-  if(!confirm(`Remove ${d.name}'s ${d.currency||'NGN'} ${fNum(d.amount)} debt?`)) return;
+  if(!await askSheet(`Remove ${d.name}'s ${d.currency||'NGN'} ${fNum(d.amount)} debt?`)) return;
   const moves=[];
   if(d.disbursedFrom&&d.amount)moves.push({bank:d.disbursedFrom,delta:_debtCashDelta(d,d.amount,d.disbursedFrom),date:d.date});
   (d.pmtLog||[]).forEach(p=>{if(p.creditedTo&&p.amount)moves.push({bank:p.creditedTo,delta:-_debtCashDelta(d,p.amount,p.creditedTo),date:p.date});});
-  const undo=moves.length&&confirm(`Also undo its bank movements?\n\n${moves.map(mv=>`${mv.bank}: ${mv.delta>0?'+':'−'}${fNum(Math.abs(mv.delta))}`).join('\n')}\n\nOK = undo them · Cancel = remove the record only`);
+  const undo=moves.length&&await askSheet(`Also undo its bank movements?\n\n${moves.map(mv=>`${mv.bank}: ${mv.delta>0?'+':'−'}${fNum(Math.abs(mv.delta))}`).join('\n')}\n\nOK = undo them · Cancel = remove the record only`);
   try{
     await db.collection('debtors').doc(id).delete();
     if(undo)moves.forEach(mv=>{const {m,y}=_ymOf(mv.date);_adjustCash(mv.bank,mv.delta,m,y,'debt-remove-reverse',id,mv.date);});
@@ -7910,11 +8391,11 @@ async function saveLoan(){
 
 async function removeLoan(id){
   const l=S.loans.find(x=>x.id===id);if(!l)return;
-  if(!confirm(`Remove the ${l.lender} loan?`)) return;
+  if(!await askSheet(`Remove the ${l.lender} loan?`)) return;
   const moves=[];
   if(l.disbursedTo&&(l.amtNGN||l.amount))moves.push({bank:l.disbursedTo,delta:-(l.amtNGN||l.amount),date:l.startDate});
   (l.repayLog||[]).forEach(r=>{if(r.account&&r.amount)moves.push({bank:r.account,delta:+r.amount,date:r.date});});
-  const undo=moves.length&&confirm(`Also undo its bank movements?\n\n${moves.map(mv=>`${mv.bank}: ${mv.delta>0?'+':'−'}${fNum(Math.abs(mv.delta))}`).join('\n')}\n\nOK = undo them · Cancel = remove the record only`);
+  const undo=moves.length&&await askSheet(`Also undo its bank movements?\n\n${moves.map(mv=>`${mv.bank}: ${mv.delta>0?'+':'−'}${fNum(Math.abs(mv.delta))}`).join('\n')}\n\nOK = undo them · Cancel = remove the record only`);
   try{
     await db.collection('loans').doc(id).delete();
     if(undo)moves.forEach(mv=>{const {m,y}=_ymOf(mv.date);_adjustCash(mv.bank,mv.delta,m,y,'loan-remove-reverse',id,mv.date);});
@@ -8025,7 +8506,7 @@ function renderLoans(){
       <div style="margin-top:8px;border-left:2px solid var(--border);padding-left:9px">
         ${g.items.map(l=>_loanCardHTML(l,cur,m,y,true)).join('')}
       </div>
-      <button class="btn btn-g btn-sm" style="margin-top:9px" onclick="event.stopPropagation();openLoanModFor('${jsq(g.lender)}')">+ Add another loan from ${esc(g.lender)}</button>
+      <button class="btn btn-g btn-sm" style="margin-top:9px" onclick="event.stopPropagation();openLoanModFor('${jsAttr(g.lender)}')">+ Add another loan from ${esc(g.lender)}</button>
     </div>`;
   }).join('');
 }
@@ -8067,7 +8548,7 @@ function _loanCardHTML(l,cur,m,y,inGroup){
       : `<div class="dc-name">${esc(l.lender)} <span style="font-size:0.6875rem;color:var(--text3)">›</span></div>
          <div class="dc-sub">${esc(l.loanType||'Loan')} · ${l.currency} ${fNum(l.amount||0)}${rateStr}${dueStr}</div>
          <div class="dc-sub" style="margin-top:2px">${l.startDate?fmtDate(l.startDate):''}${disbTo}</div>`;
-    return`<div class="${inGroup?'':'dc'}" style="cursor:pointer;${inGroup?'padding:7px 0;border-bottom:1px solid var(--border);':''}${settled?'opacity:0.5':''}" onclick="drillDownLoan('${l.id}')">
+    return`<div class="${inGroup?'':'dc'}" style="cursor:pointer;${inGroup?'padding:7px 0;border-bottom:1px solid var(--border);':''}${settled?'opacity:0.5':''}" onclick="drillDownLoan('${jsAttr(l.id)}')">
       <div class="dc-top">
         <div>${head}</div>
         <div class="badge ${settled?'bg':'br'}">${settled?'Settled':fmtCur(outstanding,cur,m,y)+' left'}</div>
@@ -8076,9 +8557,9 @@ function _loanCardHTML(l,cur,m,y,inGroup){
       <div style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono);margin-top:3px">${pct.toFixed(0)}% repaid · ${fmtCur(repaid,cur,m,y)} of ${fmtCur(principal,cur,m,y)}</div>${accruedStr}`:''}
       ${l.notes?`<div style="font-size:0.6875rem;color:var(--text2);margin-top:5px">${esc(l.notes)}</div>`:''}
       <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
-        ${!settled?`<button class="btn btn-g btn-sm" onclick="event.stopPropagation();openLoanRepay('${l.id}')">Record Repayment</button>`:''}
-        <button class="btn btn-g btn-sm" onclick="event.stopPropagation();openEditLoan('${l.id}')">Edit</button>
-        <button class="btn btn-d btn-sm" onclick="event.stopPropagation();removeLoan('${l.id}')">Remove</button>
+        ${!settled?`<button class="btn btn-g btn-sm" onclick="event.stopPropagation();openLoanRepay('${jsAttr(l.id)}')">Record Repayment</button>`:''}
+        <button class="btn btn-g btn-sm" onclick="event.stopPropagation();openEditLoan('${jsAttr(l.id)}')">Edit</button>
+        <button class="btn btn-d btn-sm" onclick="event.stopPropagation();removeLoan('${jsAttr(l.id)}')">Remove</button>
       </div></div>`
   }
 }
@@ -8199,9 +8680,13 @@ function renderCashFlowChart(){
 
   // Top 7 categories by spend; everything else grouped into Others
   let cats=Object.entries(catSpend).sort((a,b)=>b[1]-a[1]);
-  if(cats.length>7){
-    const other=cats.slice(7).reduce((s,[,v])=>s+v,0);
-    cats=[...cats.slice(0,7),['Others',other]];
+  // U6 (v4.12): categories under 3% of the larger side are too thin for a
+  // label of their own, and their labels piled up, so they join "Others" too.
+  const _cfBase=Math.max(incTotal,cats.reduce((s,[,v])=>s+v,0))||1;
+  const keep=cats.filter(([,v],i)=>i<2||(i<7&&v/_cfBase>=0.03));
+  if(keep.length<cats.length){
+    const other=cats.filter(c=>!keep.includes(c)).reduce((s,[,v])=>s+v,0);
+    cats=other>0?[...keep,['Others',other]]:keep;
   }
 
   // Money in (left) and money out (right), with loans and debts as switched on.
@@ -8253,7 +8738,7 @@ function renderCashFlowChart(){
     const lh=13,right=[],left=[];
     c.save();
     c.textBaseline='middle';c.fillStyle='#000';
-    c.font='600 10px "DM Mono", monospace';
+    c.font='600 10px "Source Serif 4", Georgia, serif';
     for(const node of nodes.values()){
       const x=xs.getPixelForValue(node.x),y=ys.getPixelForValue(node.y);
       const h=Math.abs(ys.getPixelForValue(node.y+Math.max(node.in||node.out,node.out||node.in))-y);
@@ -8303,7 +8788,7 @@ function renderCashFlowChart(){
         colorMode:'gradient',
         size:'max',
         color:'transparent',
-        font:{family:'DM Mono, monospace',size:10},
+        font:{family:'"Source Serif 4", Georgia, serif',size:10},
         borderWidth:0,
         nodePadding:18,
         nodeWidth:14,
@@ -8332,8 +8817,8 @@ function renderCashFlowChart(){
           borderColor:'#252d3d',
           borderWidth:1,
           padding:10,
-          titleFont:{family:'DM Mono, monospace',size:11},
-          bodyFont:{family:'DM Mono, monospace',size:10},
+          titleFont:{family:'"Source Serif 4", Georgia, serif',size:11},
+          bodyFont:{family:'"Source Serif 4", Georgia, serif',size:10},
         }
       }
     }
@@ -8369,6 +8854,11 @@ function renderProjInsights(){
   const m=now.getMonth()+1,y=now.getFullYear(),day=now.getDate();
   const daysInMonth=new Date(y,m,0).getDate();
   const R=computeSmartInsights();
+  // X14: nothing to learn from yet. Say when it starts instead of showing dashes.
+  if(!R.monthsUsed&&!(R.insights||[]).length){
+    el.innerHTML=`<div class="card"><div class="empty"><div class="empty-i">💡</div>Insights start after your first full month.<div class="csub" style="margin-top:6px">kwapo compares each month with your usual spending, so it needs a month of records to learn from. Keep logging and check back in ${MONTHS[m%12]}.</div></div></div>`;
+    return;
+  }
 
   // 1) Month outlook header card
   const pct=R.totalBudget>0?Math.round(R.totalProj/R.totalBudget*100):0;
@@ -8420,6 +8910,11 @@ function renderProjTreasury(){
   const m=S.dashMonth||S.expMonth,y=S.dashYear||S.expYear,cur=S.dashCurrency||'NGN';
   // Completed months only: the month in progress would pull the averages down.
   const hist=_completedHistory().filter(h=>h.expenses>0).slice(-6);
+  if(!hist.length){
+    el.innerHTML=`<div class="card"><div class="empty"><div class="empty-i">📈</div>Cash flow is available after your first full month.<div class="csub" style="margin-top:6px">It averages your completed months, so the month in progress doesn't count yet.</div></div></div>`;
+    return;
+  }
+  const nM=hist.length+'m';   // X14: label the months actually used, not always "6m"
   const cash=S.cash,cashTotal=cashTotalNGN(cash);
   const avgSpend=hist.length?hist.reduce((s,h)=>s+h.expenses,0)/hist.length:0;
   const avgInc=hist.length?hist.reduce((s,h)=>s+(h.income||0),0)/hist.length:0;
@@ -8453,8 +8948,8 @@ function renderProjTreasury(){
     </div>
     <div class="card">
       <div class="sh" style="margin-bottom:10px"><div class="sh-title">Cash Flow Analysis</div></div>
-      <div class="pjrow"><span class="pjlabel">Avg. monthly income (6m)</span><span class="pjval" style="color:var(--accent)">${fmtCur(Math.round(avgInc),cur,m,y)}</span></div>
-      <div class="pjrow"><span class="pjlabel">Avg. monthly spend (6m)</span><span class="pjval" style="color:var(--red)">${fmtCur(Math.round(avgSpend),cur,m,y)}</span></div>
+      <div class="pjrow"><span class="pjlabel">Avg. monthly income (${nM})</span><span class="pjval" style="color:var(--accent)">${fmtCur(Math.round(avgInc),cur,m,y)}</span></div>
+      <div class="pjrow"><span class="pjlabel">Avg. monthly spend (${nM})</span><span class="pjval" style="color:var(--red)">${fmtCur(Math.round(avgSpend),cur,m,y)}</span></div>
       <div class="pjrow"><span class="pjlabel">Fixed obligations <span class="sh-link" style="font-size:0.6875rem" onclick="openRecurModal()">(${fixedItems.length} recurring ›)</span></span><span class="pjval" style="color:var(--gold)">${fmtCur(Math.round(fixedTotal),cur,m,y)}</span></div>
       <div class="pjrow"><span class="pjlabel">Discretionary (avg − fixed)</span><span class="pjval">${fmtCur(Math.round(Math.max(0,avgSpend-fixedTotal)),cur,m,y)}</span></div>
       <div class="pjrow" style="font-weight:700"><span>Avg. net / month</span><span class="pjval" style="color:${base>=0?'var(--accent)':'var(--red)'}">${fmtCur(Math.round(base),cur,m,y)} ${base>=0?'saved':'deficit'}</span></div>
@@ -8493,6 +8988,7 @@ function renderProjTreasury(){
 
 function renderProjHistory(){
   const el=document.getElementById('proj-history');if(!el)return;
+  if(!getHistory().length){el.innerHTML=`<div class="card"><div class="empty"><div class="empty-i">🗓</div>Your monthly totals appear here after your first month.</div></div>`;return;}
   el.innerHTML=`
     <div class="card">
       <div style="display:grid;grid-template-columns:80px 1fr 1fr;gap:0;padding-bottom:7px;border-bottom:1px solid var(--border);margin-bottom:4px">
@@ -8511,7 +9007,7 @@ function buildHistRows(data){
   return data.map((d,i)=>{
     const rowKey=`${d.year}-${d.month}`;
     return`
-    <div style="display:grid;grid-template-columns:80px 1fr 1fr;gap:0;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer;align-items:center" onclick="expandHistRow('${rowKey}',${d.year},${d.month})">
+    <div style="display:grid;grid-template-columns:80px 1fr 1fr;gap:0;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer;align-items:center" onclick="expandHistRow('${jsAttr(rowKey)}',${d.year},${d.month})">
       <div style="font-size:0.75rem;font-weight:600">${esc(d.label)}</div>
       <div style="font-family:var(--mono);font-size:0.71rem;color:var(--accent);text-align:right">${fmtCur(d.income,cur,d.month,d.year)}</div>
       <div style="font-family:var(--mono);font-size:0.71rem;color:var(--red);text-align:right">${fmtCur(d.expenses,cur,d.month,d.year)}</div>
@@ -8612,13 +9108,13 @@ function _renderHistDetail(el,txns,inc,invData,cashData,m,y,sid_){
   const cashInputs=cashAccounts.map(a=>`
     <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px">
       <label style="font-size:0.6875rem;color:var(--text2);width:68px;flex-shrink:0">${esc(a)}${isUSDCashAccount(a)?' ($)':''}</label>
-      <input class="ifield" type="text" id="hd-cash-${sid_}-${a}" placeholder="0" value="${cashData[a]!==undefined?cashData[a]:''}" style="padding:4px 8px;font-size:0.72rem;font-family:var(--mono)">
+      <input class="ifield" type="text" id="hd-cash-${sid_}-${a}" placeholder="0" value="${esc(cashData[a]!==undefined?cashData[a]:'')}" style="padding:4px 8px;font-size:0.72rem;font-family:var(--mono)">
     </div>`).join('');
   const invInputs=PLATFORMS.map(p=>{
     const dispCur='₦'; // investment balances are stored in naira
     return`<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px">
       <label style="font-size:0.6875rem;color:var(--text2);width:88px;flex-shrink:0">${esc(p.label)} <span style="color:var(--text3)">(${dispCur})</span></label>
-      <input class="ifield" type="text" id="hd-inv-${sid_}-${p.key}" placeholder="0" value="${invData[p.key]!==undefined?invData[p.key]:''}" style="padding:4px 8px;font-size:0.72rem;font-family:var(--mono)">
+      <input class="ifield" type="text" id="hd-inv-${sid_}-${esc(p.key)}" placeholder="0" value="${esc(invData[p.key]!==undefined?invData[p.key]:'')}" style="padding:4px 8px;font-size:0.72rem;font-family:var(--mono)">
     </div>`;}).join('');
   const editId=`hd-edit-${sid_}`;
   const noBalances=!cashRows&&!invRows;
@@ -8636,7 +9132,7 @@ function _renderHistDetail(el,txns,inc,invData,cashData,m,y,sid_){
     <div style="margin-top:8px;border-top:1px solid var(--border);padding-top:8px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <div style="font-size:0.6875rem;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:0.06em">Cash &amp; Investments</div>
-        <button style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--accent);font-size:0.6875rem;font-weight:700;padding:2px 8px;cursor:pointer;font-family:var(--font)" onclick="_toggleHistBalEdit('${editId}')">✎ Edit</button>
+        <button style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--accent);font-size:0.6875rem;font-weight:700;padding:2px 8px;cursor:pointer;font-family:var(--font)" onclick="_toggleHistBalEdit('${jsAttr(editId)}')">✎ Edit</button>
       </div>
       ${noBalances?'<div style="font-size:0.68rem;color:var(--text3);padding:2px 0">No balances recorded for this month.</div>':''}
       ${cashRows?`<div style="font-size:0.6875rem;font-weight:700;color:var(--blue);margin-bottom:3px;text-transform:uppercase;letter-spacing:0.04em">Cash</div>${cashRows}`:''}
@@ -8647,8 +9143,8 @@ function _renderHistDetail(el,txns,inc,invData,cashData,m,y,sid_){
         <div style="font-size:0.6875rem;font-weight:700;color:var(--gold);margin-top:10px;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.06em">Investment Balances</div>
         ${invInputs}
         <div style="display:flex;gap:6px;margin-top:10px">
-          <button class="btn btn-p" style="flex:1;font-size:0.72rem;padding:7px" onclick="_saveHistBalances('${sid_}',${m},${y})">Save Balances</button>
-          <button class="btn btn-g" style="font-size:0.72rem;padding:7px" onclick="document.getElementById('${editId}').style.display='none'">Cancel</button>
+          <button class="btn btn-p" style="flex:1;font-size:0.72rem;padding:7px" onclick="_saveHistBalances('${jsAttr(sid_)}',${m},${y})">Save Balances</button>
+          <button class="btn btn-g" style="font-size:0.72rem;padding:7px" onclick="document.getElementById('${jsAttr(editId)}').style.display='none'">Cancel</button>
         </div>
       </div>
     </div>`;
@@ -8729,7 +9225,7 @@ function renderSettGuide(){
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-title">How to use kwapo</div>
       <div class="exp-card-sub" style="margin-bottom:0">Tap a section to open it, or let the app show you, step by step, on the real screens:</div>
-      <div class="gd-tours">${Object.entries(TOURS).map(([id,t])=>`<button class="gd-tour" onclick="startTour('${id}')"><span class="pl" aria-hidden="true">▶</span>${t.title}</button>`).join('')}</div>
+      <div class="gd-tours">${Object.entries(TOURS).map(([id,t])=>`<button class="gd-tour" onclick="startTour('${jsAttr(id)}')"><span class="pl" aria-hidden="true">▶</span>${t.title}</button>`).join('')}</div>
     </div>
     ${sec('Quick start',`
       <ol>
@@ -8743,25 +9239,25 @@ function renderSettGuide(){
       <p class="gd-tip">The habit that matters most: log spending the same day. Everything else in the app is built from those entries.</p>`,true)}
     ${sec('Saving, syncing and privacy',`
       <p>You can use kwapo without an account. Your data is then saved <b>on this device only</b>: if you lose the phone or clear the browser, it's gone.</p>
-      <p><b>Create an account</b> (Settings → Data → Account) to:</p>
+      <p><b>Create an account</b> (Settings → General → Account) to:</p>
       <ul>
         <li>use the app on all your devices: sign in with the same username and password and everything syncs;</li>
         <li>get your data back if you change or lose your phone.</li>
       </ul>
       <p>Anything already on this device is uploaded to your new account.</p>
-      <p><b>Your recovery code.</b> When you create an account you get a recovery code. Keep it somewhere safe (a password manager, or written down). It's the <b>only</b> way back in if you forget your password. If you add a recovery email, you can send the code to your inbox so it's there when you need it. You can see the code, email it again or create a new one in <b>Settings → Data → Account → Recovery code &amp; email</b>.</p>
-      <p><b>Privacy.</b> Your data is encrypted on your device before it's saved online. Nobody else can read it, including the person who runs the app. The only exceptions are Quick add and the AI Analyst, which send what you type to Google's Gemini service to understand it.</p>
-      <p><b>Deleting your account.</b> Settings → Data → Account → <b>Delete my account</b> permanently erases your account and all your data from every device. Download a backup first (Settings → Export) if you want to keep a copy.</p>`)}
+      <p><b>Your recovery code.</b> When you create an account you get a recovery code. Keep it somewhere safe (a password manager, or written down). It's the <b>only</b> way back in if you forget your password. If you add a recovery email, you can send the code to your inbox so it's there when you need it. You can see the code, email it again or create a new one in <b>Settings → General → Account → Recovery code &amp; email</b>.</p>
+      <p><b>Privacy.</b> With an account, your data is encrypted on your device before it's saved online. Nobody else can read it, including the person who runs the app. The copy kept on the device for offline use isn't encrypted: it's protected by your phone's own lock. <b>App lock</b> is a screen lock in front of kwapo, not extra encryption.</p><p><b>AI is off</b> until you turn it on (Settings → General → Preferences). When it's on, your question and the records it needs go to Google's Gemini service to answer it: monthly totals, plus the individual entries for the months you ask about. Say it then sends only the sentence you typed or spoke, with your category and account names.</p>
+      <p><b>Deleting your account.</b> Settings → General → Account → <b>Delete my account</b> permanently erases your account and all your data from every device. Download a backup first (Settings → Export) if you want to keep a copy.</p>`)}
     ${sec('Recording money (the + button)',`
-      <p>Two round buttons sit on every page (except the AI chat): <b>+</b> is <b>Quick add</b> and the 🎤 above it is <b>Say it</b> (speak or type the transaction). To ask the AI, open the <b>AI/Analytics</b> tab; it opens on the chat. If the buttons are covering something, <b>drag either one</b> to move them anywhere on the screen; they stay where you leave them.</p>
+      <p>The round <b>+</b> and <b>🎤</b> buttons sit on every page (except the AI chat). <b>+</b> adds an expense (income on the Income tab, a transfer on Accounts → Cash). <b>🎤</b> opens <b>Say it</b>: speak or type the transaction. If the buttons are covering something, <b>drag them</b> anywhere on the screen; it stays where you leave it.</p>
       <p><b>Quick add</b> opens the form for you to fill in yourself.</p>
       <p><b>Say it</b> is the fastest way. It opens its own screen and starts listening: say something like <i>"5k lunch from GTB yesterday"</i>, <i>"received 250k salary into Access"</i> or <i>"moved 20k from Opay to Kuda"</i>. Prefer to type? Tap the box under the mic and type it instead, then tap ✦. The form opens filled in; check it and tap Save. Nothing is saved until you do. Tap the big mic to stop early or to try again.</p>
-      <p><b>Closing a month early.</b> Done with a month before it ends (say on 29 Sept)? Tap <b>Close September</b> on Home (it shows in the last week of the month) or in Settings → Data → Month. September's interest is added, bills due are posted, and kwapo moves to October: new entries are dated 1 Oct. If you date something in September afterwards, you're asked whether to post it on 1 Oct instead. Changed your mind? <b>Reopen September</b> until the month really ends.</p>
+      <p><b>Closing a month early.</b> Done with a month before it ends (say on 29 Sept)? Tap <b>Close September</b> in Settings → General → Month (once you've closed a month before, it also shows on Home in the last week of the month). September's interest is added, bills due are posted, and kwapo moves to October: new entries are dated 1 Oct. If you date something in September afterwards, you're asked whether to post it on 1 Oct instead. Changed your mind? <b>Reopen September</b> until the month really ends.</p>
       <p>Filling in the form yourself, choose what you're recording:</p>
       <ul>
         <li><b>Paid in dollars or pounds from a naira account?</b> (e.g. a $6.93 subscription on your naira card) Switch the currency next to Amount to $ or £. It's converted at that month's rate and your account is charged in naira.</li>
         <li><b>Expense.</b> Pick a <b>category</b> (e.g. Food) and what it was <b>spent on</b> (e.g. Lunch). To add a new item, choose "New item" and give it a name and emoji. It's remembered for next time.</li>
-        <li><b>Income.</b> Choose the category and the bank it was received into.</li>
+        <li><b>Income.</b> Choose the category and the account it was received into. Choose <b>+ Add new</b> for your own categories, like Business or Rent received.</li>
         <li><b>Transfer.</b> Moves money between your own accounts: <b>Cash → Cash</b>, <b>Cash → Invest</b> or <b>Invest → Cash</b>. It isn't counted as spending.</li>
       </ul>
       <p>Set the date if it didn't happen today; it's filed under the right month and that month's balances are updated. Set <b>Repeats</b> (weekly, monthly…) for bills and income that repeat (rent, subscriptions, salary). Tick <b>Post it automatically</b> and it's recorded by itself on its date; otherwise it shows on Home under <b>Upcoming Bills</b> for you to post or skip.</p>
@@ -8773,7 +9269,7 @@ function renderSettGuide(){
         <li><b>Year / month / currency</b> selectors change the period and currency you're looking at (the currency is also in Settings → Preferences).</li>
         <li>In the first week of a month, a <b>month in review</b> card sums up the month before. You can share it or hide it.</li>
         <li><b>Spend vs Budget</b>: how much of each category's budget you've used this month. Tap a category to see its expenses.</li>
-        <li><b>Calendar</b> shows what you spent on each day. <b>Charts</b> cover cash flow, breakdown, 6-month trend and net worth. <b>Cash Flow</b> shows where the month's money came from and went, including loans and debts that moved money in or out of a bank (choose which in Settings → Preferences); Savings is what's left.</li>
+        <li><b>Calendar</b> shows what you spent on each day. <b>Charts</b> cover cash flow, breakdown, 6-month trend and net worth. <b>Cash Flow</b> shows where the month's money came from and went, including loans and debts that moved money in or out of a bank (choose which in Settings → Advanced); Savings is what's left.</li>
         <li>Tap <b>Edit</b> (top right) to reorder the cards.</li>
         <li>The 🔔 bell shows alerts, like a category on track to go over budget.</li>
       </ul>`)}
@@ -8782,27 +9278,27 @@ function renderSettGuide(){
         <li>Tap a month in the strip at the top to switch months; the ends of the strip go to the year before or after.</li>
         <li>The box filters the month you're on (use <b>Search</b> on Home for every month). <b>Filter</b> narrows to categories. Sort <b>By date</b> or <b>By expense</b>.</li>
         <li><b>Income</b> tab: everything you received that month.</li>
-        <li><b>Special Budget</b> tab: plan a trip or event separately from your monthly budget. Add items, compare options (e.g. two airlines or hotels) and switch currency.</li>
+        <li><b>Transfers</b> tab: money moved between your own accounts that month. It isn't spending or income, so it's kept apart.</li>
       </ul>`)}
     ${sec('Accounts page',`
       <ul>
         <li><b>Cash</b>: your bank and cash balances. Tap an account to see every movement in and out of it. <b>⇄ Transfer</b> moves money between your accounts or to and from investments; <b>Transfer history</b> lists (and can reverse) past transfers. <b>✎</b> beside an account edits just that account: correct its balance, set its interest rate and dates, change its logo or remove it. <b>+ Add accounts</b> adds more.</li>
         <li><b>Investments</b>: balances on savings and investment platforms. You can record money going in, gains or losses, or cash out all or part of an investment back to a bank. <b>Trend</b> shows growth over time. Past months are read-only.</li>
         <li><b>Interest</b>: set a rate on an account (✎ beside it on the Cash page, or on the investment) and choose how it's added. <b>Every day (compounds)</b>, like Renmoney: the balance you see grows daily and you can spend all of it. <b>End of each month</b>, like Piggy: it shows as earned this month and joins the balance on the last day. Either way it's worked out on what the account actually held each day, and each month's interest is saved as one Interest Income entry (Expenses → Income, and in History). With a maturity date it builds until then; tap <b>Record</b> when it's paid (you can enter your statement's figure).</li>
-        <li><b>Debtors</b>: money people owe you. Add a person and record repayments as they come in.</li>
-        <li><b>Loans</b>: money you owe. Record repayments to see what's left.</li>
+        <li><b>Owed to me</b>: money people owe you. Add a person and record repayments as they come in.</li>
+        <li><b>I owe</b>: money you borrowed. Record repayments to see what's left. Net worth subtracts it unless you change that in Settings → Advanced.</li>
       </ul>`)}
-    ${sec('AI/Analytics page',`
+    ${sec('Analytics page',`
       <ul>
-        <li><b>AI ✦</b>: ask questions about your money in plain English ("Where did most of my money go last month?"). It can draw charts too. Tap 🎤 to speak your question instead of typing. Chats sync across your devices.</li>
+        <li><b>AI ✦</b> (once AI is on): ask questions about your money in plain English ("Where did most of my money go last month?"). It can draw charts too. Tap 🎤 to speak your question instead of typing. Chats sync across your devices.</li>
         <li><b>Insights</b>: a forecast of how the month will end and which categories are running hot.</li>
-        <li><b>Treasury</b>: your <b>runway</b> (how many months your cash would last at your usual spending), savings rate, your fixed monthly bills (from Recurring) and a 3-month cash projection. It uses completed months only.</li>
+        <li><b>Cash flow</b>: your <b>runway</b> (how many months your cash would last at your usual spending), savings rate, your fixed monthly bills (from Recurring) and a 3-month cash projection. It uses completed months only.</li>
         <li><b>History</b>: income and expenses month by month. Tap a column heading to sort.</li>
       </ul>
-      <p class="gd-tip">When you use the AI Analyst, your question and the relevant figures are sent to Google's Gemini service to produce the answer. Nothing is sent unless you ask it something.</p>`)}
+      <p class="gd-tip">When you use the AI Analyst, your question and the records it needs are sent to Google's Gemini service to produce the answer. Nothing is sent unless you ask it something.</p>`)}
     ${sec('Settings page',`
       <ul>
-        <li><b>Data</b>: your account (sign in, sign out, password, recovery code, delete account), <b>app lock</b>, savings <b>goals</b>, <b>recurring</b> items, <b>preferences</b> (currency, the + button) and <b>Help</b> (this guide and <b>Report a problem</b>). Rarely needed tools (your own AI key, what counts in net worth, exchange rates, balance audit) are under <b>Advanced</b>. Dollar and pound rates are fetched automatically each day; you can set your own for any month.</li>
+        <li><b>General</b>: <b>Account &amp; security</b> (sign in, password, recovery code, app lock), <b>Budget &amp; categories</b>, <b>Goals &amp; bills</b> (savings goals, trip and event plans, repeating bills), <b>Preferences</b> (currency, AI on or off, the + button, closing a month), <b>Backup &amp; export</b> and <b>Help</b>. Rarely needed tools (your own AI key, what counts in net worth, the Cash Flow chart, exchange rates, balance audit) are under <b>Advanced</b>. Dollar and pound rates are fetched automatically each day; you can set your own for any month.</li>
         <li><b>Budget</b>: one budget for every month (<b>Save for every month</b>), or a different one for a single month (<b>Only this month</b>). Also manage categories and items here. Any category or item, built-in or your own, can be renamed, given a new icon (✎ / Edit) or deleted (×). A category that's in use is merged into another when you delete it.</li>
         <li><b>Export</b>: download your data as Excel (a monthly budget workbook), CSV, or a full JSON backup.</li>
         <li><b>Guide</b>: this page.</li>
@@ -8811,13 +9307,13 @@ function renderSettGuide(){
       <ul>
         <li><b>Install it like an app.</b> On iPhone, open the site in Safari, tap Share → <b>Add to Home Screen</b>. On Android, open it in Chrome, tap ⋮ → <b>Add to Home screen</b> / <b>Install app</b>.</li>
         <li><b>Works offline.</b> Entries made without internet sync when you're back online.</li>
-        <li><b>Pull down</b> on the Home page to reload your data.</li>
+        <li><b>Pull down</b> on the Home page to reload your data (with an account).</li>
         <li>If a bar says <b>Update available</b>, tap <b>Update now</b> to get the latest version.</li>
         <li><b>Balance looks wrong?</b> Check that the entry used the right bank and date. You can also correct a balance directly: Accounts → Cash → ✎ beside the account.</li>
         <li><b>Forgot your password?</b> On the sign-in screen, tap <b>Forgot password? Use your recovery code</b>, then set a new password.</li>
-        <li><b>Lock the app</b> with your fingerprint, face or phone PIN: Settings → Data → <b>App lock</b> (needs an account; your password always works as a backup).</li>
-        <li><b>Something not working?</b> Settings → Data → Help → <b>Report a problem</b> opens an email to the developer with the details needed to fix it.</li>
-        <li><b>Using a shared or borrowed device?</b> Sign out when you're done (Settings → Data → Account). This removes your data from that device; it stays safe in your account. On your own phone, the copy of your data kept for offline use is protected by the phone's lock, so keep one set.</li>
+        <li><b>Lock the app</b> with your fingerprint, face or phone PIN: Settings → General → <b>App lock</b> (needs an account; your password always works as a backup).</li>
+        <li><b>Something not working?</b> Settings → General → Help → <b>Report a problem</b> opens an email to the developer with the details needed to fix it.</li>
+        <li><b>Using a shared or borrowed device?</b> Sign out when you're done (Settings → General → Account). This removes your data from that device; it stays safe in your account. On your own phone, the copy of your data kept for offline use is protected by the phone's lock, so keep one set.</li>
       </ul>`)}
   `;
   // One section open at a time: opening a section closes the others.
@@ -8839,7 +9335,7 @@ function renderSettBudget(){
         ?`${monName} has its own budget, so changes to your standard budget don't affect it. <span class="sh-link" style="font-size:0.6875rem" onclick="resetMonthBudget()">Use the standard budget for ${MONTHS[S.expMonth-1]}</span>`
         :`Applies to every month. To budget one month differently, change the amounts and tap "Only ${MS[S.expMonth-1]} ${S.expYear}".`}</div>
     </div>
-    ${getAllCats().map(c=>{const k=ck(c);const prevSpend=prevCatSpend[c]||0;return`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)"><span style="flex:1;font-size:0.72rem;color:var(--text2)">${catIco(c)} ${esc(c)}</span>${prevSpend?`<span style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono);cursor:pointer;white-space:nowrap" onclick="_setBudgetInput('${k}',${Math.round(prevSpend)});updateBudgetTotal()" title="Copy last month actual">↩${fN(prevSpend).replace('₦','')}</span>`:'<span style="width:32px"></span>'}<input class="ifield" type="text" id="b-${k}" placeholder="0" value="${S.budgets[k]||''}" style="width:100px;flex-shrink:0;font-size:0.76rem;padding:5px 8px" oninput="updateBudgetTotal()"></div>`;}).join('')}
+    ${getAllCats().map(c=>{const k=ck(c);const prevSpend=prevCatSpend[c]||0;return`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)"><span style="flex:1;font-size:0.72rem;color:var(--text2)">${catIco(c)} ${esc(c)}</span>${prevSpend?`<span style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono);cursor:pointer;white-space:nowrap" onclick="_setBudgetInput('${jsAttr(k)}',${Math.round(prevSpend)});updateBudgetTotal()" title="Copy last month actual">↩${fN(prevSpend).replace('₦','')}</span>`:'<span style="width:32px"></span>'}<input class="ifield" type="text" id="b-${k}" placeholder="0" value="${esc(S.budgets[k]||'')}" style="width:100px;flex-shrink:0;font-size:0.76rem;padding:5px 8px" oninput="updateBudgetTotal()"></div>`;}).join('')}
     <div style="display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--border);margin-bottom:12px;font-weight:700;font-size:0.84rem"><span>Total</span><span id="budget-total-display" style="font-family:var(--mono);color:var(--accent)">${_budgetTotalText(total)}</span></div>
     ${['USD','GBP'].includes(S.dashCurrency)?`<div style="font-size:0.6875rem;color:var(--text3);margin:-6px 0 12px">Budgets are entered in naira; the total is also shown in ${S.dashCurrency==='USD'?'dollars':'pounds'} at this month's rate.</div>`:''}
     <button class="btn btn-g btn-sm" style="margin-bottom:8px" onclick="copyActualSpend()">↩ Fill in last month's actual spend</button>
@@ -8870,7 +9366,7 @@ function renderSettBudget(){
                     <span class="cat-payee-name">${itemIco(c,p)}${esc(p)}</span>
                     <div style="display:flex;gap:4px">
                       <button class="btn btn-g btn-sm" style="padding:2px 7px;font-size:0.6875rem" onclick="startEditPayee('${cq}','${pq}',${i})">Edit</button>
-                      <button class="txi-del" onclick="removePayeeLine('${cq}','${pq}','${(CAT_LINES[c]||[]).includes(p)?'builtin':'custom'}')" aria-label="Delete ${esc(p)}">×</button>
+                      <button class="txi-del" onclick="removePayeeLine('${cq}','${pq}','${jsAttr((CAT_LINES[c]||[]).includes(p)?'builtin':'custom')}')" aria-label="Delete ${esc(p)}">×</button>
                     </div>
                   </div>`;}).join(''):'<div style="font-size:0.7rem;color:var(--text3);padding:6px 0">No items yet.</div>'}
               </div>
@@ -8986,7 +9482,7 @@ async function removeCategory(name){
     openMergeCatModal();
     return;
   }
-  if(!confirm(`Delete the category "${name}"?`+(_BASE_CATS.includes(name)?' You can bring it back later by adding a category with the same name.':'')))return;
+  if(!await askSheet(`Delete the category "${name}"?`+(_BASE_CATS.includes(name)?' You can bring it back later by adding a category with the same name.':'')))return;
   if(_BASE_CATS.includes(name))saveCustomCats(getCustomCats(),null,[...getHiddenCats(),name]);
   else saveCustomCats(getCustomCats().filter(c=>c!==name));
   // Its amount leaves the standard budget too, so totals stay right.
@@ -9024,7 +9520,7 @@ async function commitEditCat(old){
   const lower=name.toLowerCase();
   if(getAllCats().some(c=>c!==old&&c.toLowerCase()===lower)){toast(`"${name}" already exists. To combine them, use Merge Categories below.`);return;}
   const used=await _catUseCount(old);
-  if(!confirm(`Rename "${old}" to "${name}"?`+(used?` Its ${used} past expense${used===1?'':'s'} and repeating bills move with it.`:'')))return;
+  if(!await askSheet(`Rename "${old}" to "${name}"?`+(used?` Its ${used} past expense${used===1?'':'s'} and repeating bills move with it.`:'')))return;
   setSyncStatus('syncing');
   try{
     // The new name becomes a category (or a deleted built-in comes back),
@@ -9141,7 +9637,7 @@ function _rewritePayeeHistory(cat, oldPayee, newPayee){
 }
 // img: the item's image after the edit (a data: URL, or '' for none); leave it
 // out to keep whatever image the item had.
-function commitEditPayee(cat,oldPayee,newPayee,src,img){
+async function commitEditPayee(cat,oldPayee,newPayee,src,img){
   if(!newPayee){toast('Name cannot be empty');return;}
   if(newPayee===oldPayee){
     if(img!==undefined)setItemIcon(cat,oldPayee,img);
@@ -9158,7 +9654,7 @@ function commitEditPayee(cat,oldPayee,newPayee,src,img){
   const merging=[...(CAT_LINES[cat]||[]),...((S.customExpLines[cat]||[]))].includes(newPayee);
   const msg=(merging?`Merge "${oldPayee}" into existing "${newPayee}"`:`Rename "${oldPayee}" to "${newPayee}"`)
     +(hist?` and update ${hist} past transaction${hist===1?'':'s'}?`:'?');
-  if(!confirm(msg)) return;
+  if(!await askSheet(msg)) return;
   // Remove old, add new in the correct list
   if(src==='builtin'){
     CAT_LINES[cat]=(CAT_LINES[cat]||[]).map(p=>p===oldPayee?newPayee:p);
@@ -9183,8 +9679,8 @@ function commitEditPayee(cat,oldPayee,newPayee,src,img){
   setTimeout(()=>{ const el=document.getElementById('cat-acc-'+key); if(el&&!el.classList.contains('open')) toggleCatAcc(cat); },0);
   toast(updated?`Renamed to "${newPayee}" · ${updated} transaction${updated===1?'':'s'} updated`:`Renamed to "${newPayee}"`);
 }
-function removePayeeLine(cat,payee,src){
-  if(!confirm(`Remove "${payee}" from ${cat}? Past entries keep it.`))return;
+async function removePayeeLine(cat,payee,src){
+  if(!await askSheet(`Remove "${payee}" from ${cat}? Past entries keep it.`))return;
   if(src==='builtin'){
     // Built-in items are hidden via the synced __removed__ map
     CAT_LINES[cat]=(CAT_LINES[cat]||[]).filter(p=>p!==payee);
@@ -9268,7 +9764,7 @@ function movePayeeCategory(payee,fromCat,toCat){
   }
   return Promise.resolve(n);
 }
-function mergePayeeLines(){
+async function mergePayeeLines(){
   const cat=document.getElementById('pmerge-cat')?.value;
   const from=document.getElementById('pmerge-from')?.value;
   const into=document.getElementById('pmerge-into')?.value;
@@ -9279,7 +9775,7 @@ function mergePayeeLines(){
     let a;try{a=cGet(k);}catch(e){return;}
     if(Array.isArray(a)) hist+=a.filter(t=>t.category===cat&&t.payee===from).length;
   });
-  if(!confirm(`Merge "${from}" into "${into}" in ${cat}${hist?` and update ${hist} past transaction${hist===1?'':'s'}`:''}?`))return;
+  if(!await askSheet(`Merge "${from}" into "${into}" in ${cat}${hist?` and update ${hist} past transaction${hist===1?'':'s'}`:''}?`))return;
   const updated=_mergePayeeCore(cat,from,into);
   renderSettBudget();
   if(typeof renderExpenses==='function')renderExpenses();
@@ -9331,7 +9827,7 @@ async function saveBudget(scope){
 }
 async function resetMonthBudget(){
   const m=S.expMonth,y=S.expYear;
-  if(!confirm(`Use your standard budget for ${MONTHS[m-1]} ${y} instead of its own?`))return;
+  if(!await askSheet(`Use your standard budget for ${MONTHS[m-1]} ${y} instead of its own?`))return;
   try{await db.collection('budgets').doc(sid(m,y)).delete();}catch(e){console.warn('budget reset failed',e);toast('Could not reset. Try again.');return;}
   cSet(CK.budgets(m,y),{none:true});S.budgets=budgetFor(m,y);
   renderDashboard();renderSettBudget();toast('Using your standard budget');
@@ -9428,7 +9924,7 @@ async function runBalanceAudit(){
 // the Cash page and History edits do. Only this account's field is written, so
 // a stale cached copy of the other accounts can't overwrite fresher values.
 async function auditFix(b,val,m,y){
-  if(!confirm(`Set ${b} balance to the computed value?`))return;
+  if(!await askSheet(`Set ${b} balance to the computed value?`))return;
   let stored=(cGet(CK.cash(m,y))||{})[b];
   if(_dbReady()){
     try{const doc=await db.collection('cashBalances').doc(sid(m,y)).get();if(doc.exists)stored=(doc.data()||{})[b];}
@@ -9525,7 +10021,36 @@ async function exportFullBackup(){
   const a=document.createElement('a');a.href=url;a.download=`kwapo-backup-${todayStr()}.json`;a.click();
   URL.revokeObjectURL(url);
   toast(`Backup downloaded (${totalDocs} records)`);haptic([8]);
+  _markBackedUp();
 }
+// Last time this device saved a full backup (S4). Drives the backup reminder.
+function _markBackedUp(){try{localStorage.setItem('sw3_last_backup',todayStr());}catch(e){}try{renderDashboard();}catch(e){}}
+function _lastBackup(){try{return localStorage.getItem('sw3_last_backup')||'';}catch(e){return'';}}
+
+// A backup file is untrusted input: anyone can hand someone a crafted one.
+// Keep only plain records, cap string lengths, drop odd values and replace ids
+// that aren't simple tokens, before anything is written.
+const _BK_ID=/^[A-Za-z0-9_-]{1,80}$/;
+function _bkClean(v,depth){
+  if(depth>6)return undefined;
+  if(v==null||typeof v==='boolean')return v;
+  if(typeof v==='number')return Number.isFinite(v)?v:0;
+  if(typeof v==='string')return v.length>2000?v.slice(0,2000):v;
+  if(Array.isArray(v))return v.slice(0,5000).map(x=>_bkClean(x,depth+1)).filter(x=>x!==undefined);
+  if(typeof v==='object'){
+    const o={};let n=0;
+    for(const k of Object.keys(v)){
+      if(++n>400)break;
+      if(k==='__proto__'||k==='constructor'||k==='prototype'||k.length>120)continue;
+      const c=_bkClean(v[k],depth+1);
+      if(c!==undefined)o[k]=c;
+    }
+    return o;
+  }
+  return undefined;
+}
+function _bkRecords(arr){return (Array.isArray(arr)?arr:[]).filter(r=>r&&typeof r==='object'&&!Array.isArray(r)).slice(0,50000).map(r=>_bkClean(r,0));}
+function _bkMonthOk(r){const m=Number(r.month),y=Number(r.year);return Number.isInteger(m)&&m>=1&&m<=12&&Number.isInteger(y)&&y>=1990&&y<=2100;}
 
 async function importFullBackup(ev){
   const file=ev.target.files&&ev.target.files[0];
@@ -9534,27 +10059,28 @@ async function importFullBackup(ev){
   let data;
   try{data=JSON.parse(await file.text());}
   catch(e){toast('Invalid backup file');return;}
-  const tx=Array.isArray(data.transactions)?data.transactions:[];
-  const inc=Array.isArray(data.income)?data.income:[];
-  const cashB=Array.isArray(data.cashBalances)?data.cashBalances:[];
-  const invB=Array.isArray(data.investments)?data.investments:[];
-  const debs=Array.isArray(data.debtors)?data.debtors:[];
-  const hist=Array.isArray(data.historicalSummary)?data.historicalSummary:[];
-  const loans=Array.isArray(data.loans)?data.loans:[];
-  const xfrs=Array.isArray(data.transfers)?data.transfers:[];
-  const budgets=Array.isArray(data.budgets)?data.budgets:[];
-  const cfg=Array.isArray(data.appConfig)?data.appConfig:[];
-  const ledger=Array.isArray(data.cashLedger)?data.cashLedger:[];
+  if(!data||typeof data!=='object'||Array.isArray(data)){toast('Invalid backup file');return;}
+  const tx=_bkRecords(data.transactions);
+  const inc=_bkRecords(data.income);
+  const cashB=_bkRecords(data.cashBalances).filter(_bkMonthOk);
+  const invB=_bkRecords(data.investments).filter(_bkMonthOk);
+  const debs=_bkRecords(data.debtors);
+  const hist=_bkRecords(data.historicalSummary).filter(_bkMonthOk);
+  const loans=_bkRecords(data.loans);
+  const xfrs=_bkRecords(data.transfers);
+  const budgets=_bkRecords(data.budgets).filter(_bkMonthOk);
+  const cfg=_bkRecords(data.appConfig).filter(r=>typeof r._id==='string'&&_BK_ID.test(r._id));
+  const ledger=_bkRecords(data.cashLedger).filter(_bkMonthOk);
   const total=tx.length+inc.length+cashB.length+invB.length+debs.length+hist.length+loans.length+xfrs.length+budgets.length+cfg.length+ledger.length;
   if(!total){toast('Backup file contains no records');return;}
   if(!db){toast('Restore needs a connection');return;}
-  if(!confirm(`Restore from backup${data._meta?.generated?' ('+data._meta.generated+')':''}?\n\n${tx.length} transactions\n${inc.length} income records\n${cashB.length} cash months\n${invB.length} investment months\n${debs.length} debtors\n${hist.length} history rows\n${loans.length} loans\n${xfrs.length} transfers\n${budgets.length} budget months\n${cfg.length} config docs\n${ledger.length} ledger months\n\nExisting records with matching IDs will be overwritten.`))return;
+  if(!await askSheet(`Restore from backup${data._meta?.generated?' ('+data._meta.generated+')':''}?\n\n${tx.length} transactions\n${inc.length} income records\n${cashB.length} cash months\n${invB.length} investment months\n${debs.length} debtors\n${hist.length} history rows\n${loans.length} loans\n${xfrs.length} transfers\n${budgets.length} budget months\n${cfg.length} config docs\n${ledger.length} ledger months\n\nExisting records with matching IDs will be overwritten.`))return;
   // Safety net: download a backup of the current data before overwriting anything
   try{toast('Downloading safety backup first…');await exportFullBackup();}catch(e){console.warn("safety backup before destructive op FAILED",e);}
   toast('Restoring…');setSyncStatus('syncing');
   try{
     const ops=[];
-    const docRows=(arr,col)=>arr.forEach(r=>{const{_id,...d}=r;ops.push({col,id:_id||(col+'_restore_'+Math.random().toString(36).slice(2,10)),d});});
+    const docRows=(arr,col)=>arr.forEach(r=>{const{_id,...d}=r;if(d.id!=null&&!_BK_ID.test(String(d.id)))delete d.id;ops.push({col,id:(typeof _id==='string'&&_BK_ID.test(_id))?_id:(col+'_restore_'+Math.random().toString(36).slice(2,10)),d});});
     docRows(tx,'transactions');docRows(inc,'income');docRows(debs,'debtors');docRows(loans,'loans');docRows(xfrs,'transfers');
     const monthRows=(arr,col)=>arr.forEach(r=>{if(r.month&&r.year)ops.push({col,id:sid(r.month,r.year),d:r});});
     monthRows(cashB,'cashBalances');monthRows(invB,'investments');monthRows(hist,'historicalSummary');monthRows(budgets,'budgets');monthRows(ledger,'cashLedger');
@@ -9817,32 +10343,45 @@ function renderSettData(){
   // "Advanced" section at the bottom.
   // App Info shows ONLY the current release note — bump-version.ps1 replaces
   // the single v-entry below on each release (keep its markup unchanged).
+  // X12 (v4.12): grouped as Account & security · Budget & categories · Goals &
+  // bills · Preferences · Backup & export · Help, then Advanced.
+  const grp=t=>`<div class="sett-grp">${t}</div>`;
+  const last=_lastBackup();
   document.getElementById('sett-data').innerHTML=`
+    ${grp('Account &amp; security')}
     ${renderAccountCard()}
     ${typeof renderAppLockCard==='function'?renderAppLockCard():''}
+    ${grp('Budget &amp; categories')}
+    <div class="exp-card" style="margin-top:10px">
+      <div class="exp-card-sub" style="margin-bottom:10px">Set how much you plan to spend in each category every month, and add, rename or remove categories.</div>
+      <button class="btn btn-g btn-sm btn-full" onclick="openBudgetEditor()">Budget and categories ›</button>
+    </div>
+    ${grp('Goals &amp; bills')}
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-title" style="margin-bottom:6px">Goals</div>
-      <div class="exp-card-sub" style="margin-bottom:8px">Savings targets with progress tracking. Active goals appear on the dashboard.</div>
+      <div class="exp-card-sub" style="margin-bottom:8px">Savings targets, and trips or events planned item by item. Goals also show on Home.</div>
       ${getGoals().map((g,i)=>{const pct=g.target>0?Math.min(100,Math.round((g.current||0)/g.target*100)):0;return`<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border)"><span style="font-size:0.76rem">${g.icon||'🎯'} ${esc(g.name)} <span style="color:var(--text3);font-size:0.6875rem;font-family:var(--mono)">${pct}%</span></span><button class="btn btn-g btn-sm" style="padding:2px 8px;font-size:0.6875rem" onclick="openGoalModal(${i})">Edit</button></div>`;}).join('')||'<div style="font-size:0.7rem;color:var(--text3);padding:2px 0 6px">No goals yet.</div>'}
-      <button class="btn btn-p btn-sm btn-full" style="margin-top:10px" onclick="openGoalModal()">+ New Goal</button>
+      <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-p btn-sm" style="flex:1" onclick="openGoalModal()">+ New goal</button><button class="btn btn-g btn-sm" style="flex:1" onclick="newPlan('travel')">✈️ Plan a trip</button><button class="btn btn-g btn-sm" style="flex:1" onclick="newPlan('event')">🎉 Plan an event</button></div>
     </div>
     <div class="exp-card" style="margin-top:10px">
-      <div class="exp-card-title" style="margin-bottom:6px">Recurring</div>
-      <div class="exp-card-sub" style="margin-bottom:10px">Bills and income that repeat. Each one can post itself when it's due, or wait on Home for a tap. Add one by choosing "Repeats" on the + form.</div>
-      <button class="btn btn-g btn-sm btn-full" onclick="openRecurModal()">Manage recurring (${getRecurring().length})</button>
+      <div class="exp-card-title" style="margin-bottom:6px">Repeating bills</div>
+      <div class="exp-card-sub" style="margin-bottom:10px">Bills and income that repeat. Each one can post itself when it's due, or wait on Home for a tap.</div>
+      <div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" style="flex:1" onclick="openRecurModal()">Manage (${getRecurring().length})</button><button class="btn btn-g btn-sm" style="flex:1" onclick="addRepeatingBill()">+ Add one</button></div>
     </div>
+    ${grp('Preferences')}
     <div class="exp-card" style="margin-top:10px">
-      <div class="exp-card-title" style="margin-bottom:8px">Preferences</div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
         <label class="ilabel" style="margin:0">Show amounts in</label>
         <select class="sfield" data-cur-pref="1" style="width:auto;font-size:0.74rem;padding:5px 8px" onchange="setDisplayCurrency(this.value)">
-          ${[['NGN','₦ Naira'],['USD','$ US dollars'],['GBP','£ Pounds'],['NATIVE','Each account\'s own currency']].map(([v,l])=>`<option value="${v}"${S.dashCurrency===v?' selected':''}>${l}</option>`).join('')}
+          ${[['NGN','₦ Naira'],['USD','$ US dollars'],['GBP','£ Pounds'],['NATIVE','Original currency']].map(([v,l])=>`<option value="${v}"${S.dashCurrency===v?' selected':''}>${l}</option>`).join('')}
         </select>
       </div>
-      <div style="font-size:0.68rem;color:var(--text2);margin-top:10px">The round <b>+</b> and 🎤 buttons can be dragged anywhere on the screen. <span class="sh-link" style="font-size:0.68rem" onclick="fabResetPosition()">Put it back in the corner</span></div>
-      <div style="font-size:0.72rem;font-weight:600;margin:14px 0 4px">Cash Flow chart also counts</div>
-      <div style="font-size:0.6875rem;color:var(--text2);margin-bottom:6px">Loans and debts that moved money in or out of a bank that month.</div>
-      ${[['repaidIn','Repayments you receive'],['loanIn','Loans you receive'],['loanRepay','Loan repayments you make'],['lent','Money you lend out']].map(([k,l])=>`<label style="display:flex;align-items:center;gap:8px;font-size:0.74rem;padding:4px 0;cursor:pointer"><input type="checkbox" ${_cfInclude()[k]?'checked':''} onchange="setCfInclude('${k}',this.checked)">${l}</label>`).join('')}
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;cursor:pointer">
+        <span><span class="ilabel" style="margin:0;display:block">Use AI features</span><span style="font-size:0.6875rem;color:var(--text2)">AI Analyst and smarter Say it. Sends your question and the records it needs to Google Gemini.</span></span>
+        <input type="checkbox" ${aiEnabled()?'checked':''} onchange="aiToggle(this.checked)" aria-label="Use AI features">
+      </label>
+      ${typeof renderReminderPref==='function'?renderReminderPref():''}
+      <div style="font-size:0.68rem;color:var(--text2);margin-top:12px">The round <b>+</b> and 🎤 buttons can be dragged anywhere on the screen. <span class="sh-link" style="font-size:0.68rem" onclick="fabResetPosition()">Put them back in the corner</span></div>
     </div>
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-title" style="margin-bottom:6px">Month</div>
@@ -9850,6 +10389,12 @@ function renderSettData(){
         ?`<div class="exp-card-sub" style="margin-bottom:10px">${_monLabel(_closedThrough())} is closed, so kwapo is in ${_nextMonLabel(_closedThrough())} and new entries are dated ${fmtDate(todayStr())}. You can reopen it until it really ends.</div><button class="btn btn-g btn-sm btn-full" onclick="reopenMonth()">Reopen ${_monLabel(_closedThrough())}</button>`
         :`<div class="exp-card-sub" style="margin-bottom:10px">Finished with ${MONTHS[new Date().getMonth()]} before it ends? Close it: its interest is added, bills due are posted and kwapo moves to ${MONTHS[(new Date().getMonth()+1)%12]}, with new entries dated the 1st.</div><button class="btn btn-g btn-sm btn-full" onclick="closeMonthEarly()">Close ${MONTHS[new Date().getMonth()]} now</button>`}
     </div>
+    ${grp('Backup &amp; export')}
+    <div class="exp-card" style="margin-top:10px">
+      <div class="exp-card-sub" style="margin-bottom:10px">${DATA_MODE==='cloud'?'Your data is in your account. A backup file is an extra copy you keep yourself.':'Your data is saved only in this browser. Keep a backup file somewhere safe.'} ${last?`Last backup: ${fmtDate(last)}.`:'No backup yet on this device.'}</div>
+      <div style="display:flex;gap:6px"><button class="btn btn-p btn-sm" style="flex:1" onclick="exportFullBackup()">Download a backup</button><button class="btn btn-g btn-sm" style="flex:1" onclick="openExportTab()">Restore, CSV, Excel ›</button></div>
+    </div>
+    ${grp('Help')}
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-title" style="margin-bottom:6px">Help</div>
       <div class="exp-card-sub" style="margin-bottom:10px">New here? The Guide explains every part of the app. Found a bug or have an idea? Send it straight to the developer.</div>
@@ -9857,11 +10402,16 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.11.0</div><div style="color:var(--text3);margin-top:4px">v4.11.0: New users start with a simpler set of categories. The expense form can now add a category on the spot: pick + Add new in Category.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.12.0</div><div style="color:var(--text3);margin-top:4px">v4.12.0: Safer and simpler: AI is off until you turn it on, Firebase loads only for people who sign in, backup reminders, bill reminders, + adds income or a transfer on those pages, trip and event plans now live in Goals, and many first-run fixes.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
-      <summary>Advanced<span>AI keys, net worth, exchange rates, balance audit</span></summary>
+      <summary>Advanced<span>AI keys, net worth, cash flow chart, exchange rates, balance audit</span></summary>
       ${renderApiKeysCard()}
+      <div class="exp-card" style="margin-top:10px">
+        <div class="exp-card-title" style="margin-bottom:4px">Cash Flow chart also counts</div>
+        <div style="font-size:0.6875rem;color:var(--text2);margin-bottom:6px">Loans and debts that moved money in or out of a bank that month.</div>
+        ${[['repaidIn','Repayments you receive'],['loanIn','Loans you receive'],['loanRepay','Loan repayments you make'],['lent','Money you lend out']].map(([k,l])=>`<label style="display:flex;align-items:center;gap:8px;font-size:0.74rem;padding:4px 0;cursor:pointer"><input type="checkbox" ${_cfInclude()[k]?'checked':''} onchange="setCfInclude('${jsAttr(k)}',this.checked)">${l}</label>`).join('')}
+      </div>
       ${renderNWConfigCard()}
       ${renderFxCard()}
       <div class="exp-card" style="margin-top:10px"><div class="exp-card-title">Balance Audit</div><div class="exp-card-sub">Recomputes each cash account for the current month from records (opening + income − expenses ± transfers ± loan/debtor/investment flows) and flags any gap against the stored balance. Manual balance edits will show as differences.</div><button class="btn btn-p btn-sm" onclick="runBalanceAudit()">Run Audit</button><div id="audit-result" style="margin-top:10px"></div></div>
@@ -9869,6 +10419,17 @@ function renderSettData(){
   `;
 }
 var _settAdvOpen=false; // keep Advanced open across re-renders
+// Home → Spend vs Budget → "Edit budget" (X11).
+function openBudgetEditor(){
+  navTo('settings');
+  const b=[...document.querySelectorAll('#pg-settings .tabs .tab')].find(t=>t.textContent.trim()==='Budget');
+  if(b)settTab('budget',b);
+}
+function openExportTab(){
+  navTo('settings');
+  const b=[...document.querySelectorAll('#pg-settings .tabs .tab')].find(t=>t.textContent.trim()==='Export');
+  if(b)settTab('export',b);
+}
 function openGuide(){
   navTo('settings');
   const b=[...document.querySelectorAll('#pg-settings .tabs .tab')].find(t=>t.textContent.trim()==='Guide');
@@ -9911,7 +10472,8 @@ const TOURS={
       if(v==='+ Add new'&&!document.getElementById('e-payee-new')?.value.trim())return 'Type a name for it in the box below first.';
       return '';},text:'Pick what you spent it on. Choose <b>+ Add new</b> to name something new, like Lunch or Spar.'},
     {el:'#e-bank',text:'Pick the account the money came from. Its balance goes down by this amount on its own.'},
-    {el:'#e-save',tap:true,done:()=>!_modOn('exp-modal'),text:'Check the date, then tap <b>Save</b>.'},
+    {el:'#e-date',text:'Check the <b>date</b>. It starts on today; change it if you spent the money another day.'},
+    {el:'#e-save',tap:true,done:()=>!_modOn('exp-modal'),text:'Tap <b>Save</b>.'},
     {text:'Saved! You\'ll find it on the <b>Expenses</b> page. Use the same <b>+</b> for income and for moving money between accounts: switch the type at the top of the form.'},
   ]},
   budget:{title:'Set a budget',steps:[
@@ -9923,7 +10485,7 @@ const TOURS={
     {text:'Your budget is set. Home shows how each category is doing against it as the month goes on.'},
   ]},
   say:{title:'Say it',steps:[
-    {el:'#fab-say',go:()=>{if(_pgOn('forecast'))navTo('dashboard');},tap:true,done:()=>_modOn('voice-modal'),text:'Tap the <b>microphone</b> button. It starts listening straight away.'},
+    {el:'#fab-say',go:()=>{if(_pgOn('forecast'))navTo('dashboard');},tap:true,done:()=>_modOn('voice-modal'),text:'Tap the <b>🎤</b> button. It starts listening straight away.'},
     {el:'#vc-mic',text:'Say what happened, like <b>“5k lunch from GTB yesterday”</b>. Your words appear below as you speak. Tap the microphone to start or stop.'},
     {el:'#voice-modal .vc-box',tap:true,done:()=>_modOn('exp-modal'),miss:'Microphone not working? Type it in the box instead.',text:'You can also type it here. When it reads right, tap <b>✦</b>.'},
     {el:'#e-save',tap:true,done:()=>!_modOn('exp-modal'),text:'The form is filled in for you. Check it, fix anything that\'s wrong, then tap <b>Save</b>.'},
@@ -9970,10 +10532,17 @@ function _tourGo(i){
   const last=i===T.t.steps.length-1;
   L.querySelector('.tour-bt').innerHTML=last
     ?`<button class="btn btn-p btn-sm" onclick="endTour()">Done</button>`
-    :`<button class="btn btn-g btn-sm" onclick="endTour()">End</button>${s.tap?'':`<button class="btn btn-p btn-sm" onclick="_tourNext()">Next</button>`}`;
+    :`<button class="btn btn-g btn-sm" onclick="endTour()">End</button><button class="btn btn-p btn-sm" onclick="${s.tap?'_tourDoTap()':'_tourNext()'}">Next</button>`;
   L.classList.toggle('tour-free',!s.el);
   L.classList.toggle('tour-tapstep',!!s.tap);
   _tourTick();
+}
+// Next on a "tap this" step does the tap for the user (X15).
+function _tourDoTap(){
+  const T=_tour;if(!T)return;
+  const el=T.el||_tourFind(T.t.steps[T.i]);
+  if(!el){_tourGo(T.i+1);return;}
+  if(el.id==='fab-add')fabAction('add');else if(el.id==='fab-say')fabAction('voice');else el.click();
 }
 function _tourNext(){
   const T=_tour;if(!T)return;
@@ -10113,7 +10682,7 @@ function renderNWConfigCard(){
             ${allAccts.map(a=>`
               <label style="display:flex;align-items:center;justify-content:space-between;font-size:0.78rem">
                 <span>${esc(a)}</span>
-                <input type="checkbox" data-nw-acct="${a}" ${selAccts.includes(a)?'checked':''} onchange="saveNWConfigFromUI()">
+                <input type="checkbox" data-nw-acct="${esc(a)}" ${selAccts.includes(a)?'checked':''} onchange="saveNWConfigFromUI()">
               </label>`).join('')}
           </div>
         </div>
@@ -10149,7 +10718,10 @@ function renderFxCard(){
     const fm=_fxNow.getMonth()+i,fy=_fxNow.getFullYear()+Math.floor(fm/12);
     _fxFutureKeys.push(fxKey((fm%12)+1,fy));
   }
-  const allKeys=[...new Set([...Object.keys(FX_RATES),...Object.keys(ovr),..._fxFutureKeys])].sort();
+  // X17: start at the person's first month; built-in rates for earlier months
+  // stay in the data, just not on screen.
+  const _first=_firstDataMonth();
+  const allKeys=[...new Set([...Object.keys(FX_RATES),...Object.keys(ovr),..._fxFutureKeys])].filter(k=>k>=_first||ovr[k]).sort();
   const m=S.dashMonth,y=S.dashYear;
   const cur=getFxRates(m,y);
   const rows=allKeys.map(k=>{
@@ -10163,9 +10735,9 @@ function renderFxCard(){
     const isCurrentMonth=(k===fxKey(m,y));
     return`<div style="display:grid;grid-template-columns:80px 1fr 1fr auto;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border);${isCurrentMonth?'background:var(--bg2);border-radius:6px':''}">
       <span style="font-family:var(--mono);font-size:0.72rem;color:${isOverridden?'var(--accent)':isCurrentMonth?'var(--blue)':'var(--text2)'};font-weight:${isCurrentMonth?'700':'400'}">${k}${isCurrentMonth?' ●':''}${isOverridden?' ✎':isAuto?' ⟳':''}</span>
-      <input class="ifield" type="text" id="fx-usd-${k}" value="${usd}" placeholder="USD→₦" style="font-size:0.74rem;padding:4px 7px">
-      <input class="ifield" type="text" id="fx-gbp-${k}" value="${gbp}" placeholder="GBP→₦" style="font-size:0.74rem;padding:4px 7px">
-      ${isOverridden?`<button class="btn btn-g btn-sm" style="padding:2px 6px;font-size:0.6875rem" onclick="clearFxOverride('${k}')">✕</button>`:`<span></span>`}
+      <input class="ifield" type="text" id="fx-usd-${k}" value="${esc(usd)}" placeholder="USD→₦" style="font-size:0.74rem;padding:4px 7px">
+      <input class="ifield" type="text" id="fx-gbp-${k}" value="${esc(gbp)}" placeholder="GBP→₦" style="font-size:0.74rem;padding:4px 7px">
+      ${isOverridden?`<button class="btn btn-g btn-sm" style="padding:2px 6px;font-size:0.6875rem" onclick="clearFxOverride('${jsAttr(k)}')">✕</button>`:`<span></span>`}
     </div>`;
   }).join('');
   return`
@@ -10215,8 +10787,8 @@ function saveAllFxOverrides(){
   toast('Exchange rates saved');
   renderSettData();renderDashboard();
 }
-function clearAllFxOverrides(){
-  if(!confirm('Clear all custom FX rate overrides and revert to built-in rates?')) return;
+async function clearAllFxOverrides(){
+  if(!await askSheet('Clear all custom FX rate overrides and revert to built-in rates?')) return;
   cSet(FX_OVR_KEY,{});
   _syncFxOverrides({});
   toast('All overrides cleared');
@@ -10353,7 +10925,7 @@ function drillDown(type){
       } else {
         disp=fmtCur(v,cur,m,y);
       }
-      return`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownAccount('${jsq(b)}')"><span style="font-size:0.78rem;color:var(--text2)">${esc(b)} <span style="font-size:0.6875rem;color:var(--text3)">›</span></span><span style="font-family:var(--mono);font-size:0.82rem;color:var(--blue)">${disp}</span></div>`;
+      return`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownAccount('${jsAttr(b)}')"><span style="font-size:0.78rem;color:var(--text2)">${esc(b)} <span style="font-size:0.6875rem;color:var(--text3)">›</span></span><span style="font-family:var(--mono);font-size:0.82rem;color:var(--blue)">${disp}</span></div>`;
     }).join('');
     body+=`<div style="display:flex;justify-content:space-between;padding:10px 0;font-weight:700"><span>Total</span><span style="font-family:var(--mono);color:var(--blue)">${fmtCur(total,cur,m,y)}</span></div>`;
   }
@@ -10364,7 +10936,7 @@ function drillDown(type){
     body=PLATFORMS.map(p=>{
       const val=invBalanceFor(p.key,m,y,inv);
       const pct=total>0?((val/total)*100).toFixed(1):'0.0';
-      return`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownInvPlatform('${p.key}')"><span style="font-size:0.78rem;color:var(--text2)">${esc(p.label)} <span style="font-size:0.6875rem;color:var(--text3)">${p.currency} · ${pct}%</span> <span style="font-size:0.6875rem;color:var(--text3)">›</span></span><span style="font-family:var(--mono);font-size:0.82rem;color:${val?p.color:'var(--text3)'}">${val?fmtPlatformVal(val,p.key,cur,m,y):'—'}</span></div>`;
+      return`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownInvPlatform('${jsAttr(p.key)}')"><span style="font-size:0.78rem;color:var(--text2)">${esc(p.label)} <span style="font-size:0.6875rem;color:var(--text3)">${p.currency} · ${pct}%</span> <span style="font-size:0.6875rem;color:var(--text3)">›</span></span><span style="font-family:var(--mono);font-size:0.82rem;color:${val?p.color:'var(--text3)'}">${val?fmtPlatformVal(val,p.key,cur,m,y):'—'}</span></div>`;
     }).join('');
     body+=`<div style="display:flex;justify-content:space-between;padding:10px 0;font-weight:700"><span>Total Portfolio</span><span style="font-family:var(--mono);color:var(--accent)">${fmtCur(total,cur==='NATIVE'?'NGN':cur,m,y)}</span></div>`;
   }
@@ -10436,7 +11008,7 @@ function drillDownAccount(bankName){
 
   const bal=_withAccrued(S.cash,S.cashMonth,S.cashYear)[bankName];
   const balStr=bal!=null?(isUSD?` · $${bal.toFixed(2)}`:`  · ${fN(Math.round(bal))}`):'' ;
-  document.getElementById('drill-title').innerHTML=`${esc(bankName)}${balStr} <button class="acct-edit-btn" style="margin-left:6px;vertical-align:middle" title="Edit this account" onclick="closeMod('drill-modal');openAcctEdit('${jsq(bankName)}')">✎</button>`;
+  document.getElementById('drill-title').innerHTML=`${esc(bankName)}${balStr} <button class="acct-edit-btn" style="margin-left:6px;vertical-align:middle" title="Edit this account" onclick="closeMod('drill-modal');openAcctEdit('${jsAttr(bankName)}')">✎</button>`;
 
   if(!txns.length){
     document.getElementById('drill-body').innerHTML='<div style="color:var(--text3);padding:12px 0">No transactions for this account this month.</div>';
@@ -10465,7 +11037,7 @@ function drillDownAccount(bankName){
       return row(`${isOut?'Transfer out':'Transfer in'}${badge}`,
         `${fmtDate(tx.date)} · ${isOut?'→ ':'← '}${esc(_xfrSideLabel(counterpart))}${other}${tx.notes?' · '+esc(tx.notes):''}`,
         `${isOut?'−':'+'}${fmtAcct(val)}`, isOut?'txi-exp':'txi-inc',
-        delBtn(`reverseTransferFromAccount('${jsq(tx.id)}','${jsq(bankName)}')`));
+        delBtn(`reverseTransferFromAccount('${jsAttr(tx.id)}','${jsAttr(bankName)}')`));
     }
     if(tx._type==='led'){
       const inflow=tx.delta>0;
@@ -10486,7 +11058,7 @@ function drillDownAccount(bankName){
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:10px">
         <div class="txi-amt ${isInc?'txi-inc':'txi-exp'}" style="white-space:nowrap">${amt}</div>
-        ${delBtn(`deleteFromAccount('${isInc?'inc':'exp'}','${jsq(tx.id)}','${jsq(bankName)}')`)}
+        ${delBtn(`deleteFromAccount('${jsAttr(isInc?'inc':'exp')}','${jsAttr(tx.id)}','${jsAttr(bankName)}')`)}
       </div>
     </div>`;
   }).join('')+'</div>'
@@ -10496,11 +11068,11 @@ function drillDownAccount(bankName){
 // Delete an expense/income straight from the account view. delExpense and
 // delIncome already restore the account balance, so this just re-opens the
 // drill-down on the refreshed data.
-function deleteFromAccount(kind,id,bankName){
+async function deleteFromAccount(kind,id,bankName){
   const rec=kind==='inc'?S.income.find(i=>i.id===id):S.txns.find(t=>t.id===id);
   if(!rec){toast('Not found');return;}
   const label=kind==='inc'?(rec.category||'income'):(rec.payee||rec.category||'expense');
-  if(!confirm(`Delete "${label}"?\n\n${bankName} will be adjusted back by this amount.`))return;
+  if(!await askSheet(`Delete "${label}"?\n\n${bankName} will be adjusted back by this amount.`))return;
   if(kind==='inc') delIncome(id); else delExpense(id);
   setTimeout(()=>{try{drillDownAccount(bankName);}catch(e){console.warn("account drill-down refresh failed",e);}},350);
 }
@@ -10717,7 +11289,7 @@ function _renderCatPopup(cur, m, y){
       return`<div style="padding:6px 0 2px;font-size:0.68rem;font-weight:600;color:var(--text3);display:flex;justify-content:space-between;border-top:1px solid var(--border);margin-top:4px">
         <span>${fmtDate(d)}</span><span style="font-family:var(--mono);color:var(--text2)">${fmtCur(dayTotal,cur,m,y)}</span></div>
         ${dayTxns.map(tx=>`
-        <div class="txi" style="padding:6px 0 6px 10px" onclick="openEditExpense('${tx.id}');closeMod('drill-modal')">
+        <div class="txi" style="padding:6px 0 6px 10px" onclick="openEditExpense('${jsAttr(tx.id)}');closeMod('drill-modal')">
           <div style="flex:1;min-width:0">
             <div class="txi-cat" style="font-size:0.74rem">${tx.payee?itemIco(tx.category,tx.payee)+esc(tx.payee):'—'}</div>
             ${tx.notes?`<div class="txi-meta">${esc(tx.notes)}</div>`:''}
@@ -10737,7 +11309,7 @@ function _renderCatPopup(cur, m, y){
       return`<div style="padding:6px 0 2px;font-size:0.68rem;font-weight:600;color:var(--text3);display:flex;justify-content:space-between;border-top:1px solid var(--border);margin-top:4px">
         <span>${esc(g.name)}</span><span style="font-family:var(--mono);color:var(--text2)">${fmtCur(g.total,cur,m,y)}</span></div>
         ${gTxns.map(tx=>`
-        <div class="txi" style="padding:5px 0 5px 10px" onclick="openEditExpense('${tx.id}');closeMod('drill-modal')">
+        <div class="txi" style="padding:5px 0 5px 10px" onclick="openEditExpense('${jsAttr(tx.id)}');closeMod('drill-modal')">
           <div style="flex:1;min-width:0">
             <div class="txi-meta">${fmtDate(tx.date)}${tx.bank?' · '+esc(tx.bank):''}</div>
             ${tx.notes?`<div class="txi-meta">${esc(tx.notes)}</div>`:''}
@@ -10788,7 +11360,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.11.0';
+const APP_VERSION='v4.12.0';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});
@@ -10896,7 +11468,7 @@ async function renderInvAllocChart(suffix){
     _allocChart=new Chart(ctx,{type:'bar',data:{labels:pts.map(p=>p.label),datasets:[
       {label:'Equities',data:pts.map(p=>p.eq),backgroundColor:'rgba(96,165,250,0.75)',borderRadius:2,borderSkipped:false},
       {label:'Fixed Income',data:pts.map(p=>p.fi),backgroundColor:'rgba(251,191,36,0.75)',borderRadius:2,borderSkipped:false}
-    ]},options:{responsive:true,maintainAspectRatio:true,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'bottom',labels:{color:'#7d8fa8',font:{family:'DM Mono',size:9},boxWidth:8,padding:8}},tooltip:{backgroundColor:'#12122a',borderColor:'#1f1f3a',borderWidth:1,callbacks:{label:c=>c.dataset.label+': '+fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#3a3a6a',font:{family:'DM Mono',size:9}},border:{display:false},stacked:true},y:{display:false,stacked:true}},barPercentage:0.72}});
+    ]},options:{responsive:true,maintainAspectRatio:true,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'bottom',labels:{color:'#7d8fa8',font:{family:'Source Serif 4',size:9},boxWidth:8,padding:8}},tooltip:{backgroundColor:'#12122a',borderColor:'#1f1f3a',borderWidth:1,callbacks:{label:c=>c.dataset.label+': '+fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#3a3a6a',font:{family:'Source Serif 4',size:9}},border:{display:false},stacked:true},y:{display:false,stacked:true}},barPercentage:0.72}});
   }catch(e){console.warn('allocChart',e);}
 }
 
@@ -10923,9 +11495,9 @@ function renderCashFlowProjection(containerEl){
   const breakEven=avgExp>avgInc+monthlyInt&&cashNow>0?Math.ceil(cashNow/(avgExp-avgInc-monthlyInt)):null;
   containerEl.innerHTML=`
     <div class="sh" style="margin-bottom:10px"><div class="sh-title">3-Month Cash Projection</div></div>
-    <div class="pjrow"><span class="pjlabel">Avg. monthly income (6m)</span><span class="pjval" style="color:var(--accent)">${fC(Math.round(avgInc))}</span></div>
+    <div class="pjrow"><span class="pjlabel">Avg. monthly income (${nM})</span><span class="pjval" style="color:var(--accent)">${fC(Math.round(avgInc))}</span></div>
     ${monthlyInt>500?`<div class="pjrow"><span class="pjlabel">Est. monthly interest</span><span class="pjval" style="color:var(--gold)">+${fC(Math.round(monthlyInt))}</span></div>`:''}
-    <div class="pjrow"><span class="pjlabel">Avg. monthly spend (6m)</span><span class="pjval" style="color:var(--red)">${fC(Math.round(avgExp))}</span></div>
+    <div class="pjrow"><span class="pjlabel">Avg. monthly spend (${nM})</span><span class="pjval" style="color:var(--red)">${fC(Math.round(avgExp))}</span></div>
     <div class="pjrow" style="font-weight:700;border-top:1px solid var(--border);padding-top:6px;margin-top:4px"><span>Monthly net</span><span class="pjval" style="color:${netPerMonth>=0?'var(--accent)':'var(--red)'}">${fC(Math.round(Math.abs(netPerMonth)))} ${netPerMonth>=0?'saved':'deficit'}</span></div>
     <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
       <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--text3);margin-bottom:6px">Projected Cash Balance</div>
@@ -11085,6 +11657,8 @@ async function execMergeCat(){
     // Home only (owner's choice, v4.6.2). Elsewhere, scrolling up inside lists,
     // forms and the AI chat kept triggering accidental refreshes.
     if(S.page!=='dashboard') return;
+    // v4.12: nothing to fetch without an account, so no pull-to-refresh there.
+    if(DATA_MODE!=='cloud') return;
     // Only begin if scrolled to the very top
     if(appBody.scrollTop===0) {startY=e.touches[0].clientY; pulling=true; triggered=false;}
   },{passive:true});
@@ -11305,6 +11879,35 @@ function _aiActiveKeyId(){
   if(id&&keys.some(k=>k.id===id)) return id;
   return keys[0]?.id||''; // stale/missing pointer — fall back to the first saved key
 }
+// ── AI on/off (S6, v4.12) ──
+// Off until the person turns it on, on each device, after a one-time sheet
+// saying what goes to Google. Off: no AI tab, and Say it reads on the device only.
+const AI_ON_LS='sw3_ai_on';
+function aiEnabled(){try{return localStorage.getItem(AI_ON_LS)==='1';}catch(e){return false;}}
+async function aiTurnOn(){
+  const ok=await askSheet("Turn on AI?\n\nWhen you use AI, your question and the records it needs go to Google Gemini to answer it: monthly totals, plus the individual entries for the months you ask about. Say it sends only the sentence you typed or spoke, with your category and account names.\n\nkwapo doesn't keep them, and nothing is sent until you ask something. You can turn AI off any time in Settings.",{ok:'Turn on AI',cancel:'Not now'});
+  if(!ok)return false;
+  try{localStorage.setItem(AI_ON_LS,'1');}catch(e){}
+  _applyAiVisibility();toast('AI is on');
+  try{renderSettData();}catch(e){}
+  return true;
+}
+function aiTurnOff(){
+  try{localStorage.removeItem(AI_ON_LS);}catch(e){}
+  _applyAiVisibility();toast('AI is off');
+  try{renderSettData();}catch(e){}
+}
+function aiToggle(on){on?aiTurnOn().then(ok=>{if(!ok)try{renderSettData();}catch(e){}}):aiTurnOff();}
+function _applyAiVisibility(){
+  const on=aiEnabled();
+  const tab=document.getElementById('proj-tab-ai');if(tab)tab.style.display=on?'':'none';
+  const bn=document.querySelector('.bn[data-pg="forecast"]');
+  if(bn){const t=[...bn.childNodes].find(n=>n.nodeType===3);if(t)t.nodeValue=on?'AI/Analytics':'Analytics';}
+  const ttl=document.querySelector('#pg-forecast .pg-title');if(ttl)ttl.textContent=on?'AI/Analytics':'Analytics';
+  if(!on&&_projTabCur==='ai'){const b=[...document.querySelectorAll('#pg-forecast .tabs .tab')].find(x=>x.textContent.trim()==='Insights');if(b)projTab('insights',b);}
+  if(on&&S.page==='forecast'&&_projTabCur==='ai')renderProjAI();
+}
+document.addEventListener('DOMContentLoaded',()=>{try{_applyAiVisibility();}catch(e){}});
 function _aiOwnKey(){
   const k=_aiKeys().find(k=>k.id===_aiActiveKeyId());
   return k&&k.key?k.key:'';
@@ -11365,15 +11968,15 @@ function renderApiKeysCard(){
     const masked=k.key?('•'.repeat(Math.max(0,k.key.length-4))+k.key.slice(-4)):'';
     return`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 0;border-bottom:1px solid var(--border)">
       <label style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer">
-        <input type="radio" name="ai-active-key" ${isActive?'checked':''} onchange="setActiveAiKey('${jsq(k.id)}')">
+        <input type="radio" name="ai-active-key" ${isActive?'checked':''} onchange="setActiveAiKey('${jsAttr(k.id)}')">
         <div style="min-width:0">
           <div style="font-size:0.76rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(k.label||'Untitled key')}${isActive?' <span style="color:var(--accent);font-size:0.6875rem">● ACTIVE</span>':''}</div>
           <div style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono)">${masked}</div>
         </div>
       </label>
       <div style="display:flex;gap:4px;flex-shrink:0">
-        <button class="btn btn-g btn-sm" style="padding:2px 7px;font-size:0.6875rem" onclick="editAiKey('${jsq(k.id)}')">✎</button>
-        <button class="btn btn-d btn-sm" style="padding:2px 7px;font-size:0.6875rem" onclick="deleteAiKey('${jsq(k.id)}')">✕</button>
+        <button class="btn btn-g btn-sm" style="padding:2px 7px;font-size:0.6875rem" onclick="editAiKey('${jsAttr(k.id)}')">✎</button>
+        <button class="btn btn-d btn-sm" style="padding:2px 7px;font-size:0.6875rem" onclick="deleteAiKey('${jsAttr(k.id)}')">✕</button>
       </div>
     </div>`;
   }).join('')||'<div style="font-size:0.7rem;color:var(--text3);padding:2px 0 6px">No API keys saved yet.</div>';
@@ -11418,11 +12021,11 @@ function setActiveAiKey(id){
   toast('Active key switched');haptic([8]);
   renderSettData();renderProjAI();
 }
-function editAiKey(id){
+async function editAiKey(id){
   const k=_aiKeys().find(x=>x.id===id);if(!k)return;
-  const newLabel=prompt('Label',k.label||'');
+  const newLabel=await askPrompt('Label',k.label||'');
   if(newLabel===null)return;
-  const newKey=prompt('API key',k.key||'');
+  const newKey=await askPrompt('API key',k.key||'');
   if(newKey===null)return;
   const v=newKey.trim();
   if(!v){toast('API key cannot be empty');return;}
@@ -11431,11 +12034,11 @@ function editAiKey(id){
   toast('API key updated');
   renderSettData();renderProjAI();
 }
-function deleteAiKey(id){
+async function deleteAiKey(id){
   const keys=_aiKeys();
   const idx=keys.findIndex(x=>x.id===id);if(idx===-1)return;
   const k=keys[idx];
-  if(!confirm(`Delete API key "${k.label||'Untitled'}"?`))return;
+  if(!await askSheet(`Delete API key "${k.label||'Untitled'}"?`))return;
   keys.splice(idx,1);
   if(cGet(AI_ACTIVE_KEY_LS)===id) cSet(AI_ACTIVE_KEY_LS,keys[0]?.id||'');
   _aiSyncKeys();
@@ -11509,6 +12112,12 @@ function renderProjAI(){
   // rebuild the pane, and both come through here.
   _aiDestroyCharts(); _aiChartQueue=[];
   if(!Array.isArray(AI_MODELS))return; // init-time call lands before module vars are assigned; projTab re-renders on open
+  if(!aiEnabled()){
+    el.innerHTML=`<div class="card"><div class="clabel">AI Analyst</div>
+      <div class="csub" style="margin-bottom:10px">Ask questions about your money in plain words. AI is off: turning it on sends your question and the records it needs to Google Gemini.</div>
+      <button class="btn btn-p btn-sm" onclick="aiTurnOn()">Turn on AI…</button></div>`;
+    return;
+  }
   if(!_aiKey()){
     el.innerHTML=`<div class="card">
       <div class="clabel">AI Analyst — Setup</div>
@@ -11536,7 +12145,7 @@ function renderProjAI(){
     'Where can I realistically cut back?',
     'How has my spending trended over the last 6 months?',
     'Am I on track this month?',
-  ].map(q=>`<button class="ai-chip" onclick="aiAsk('${jsq(q)}')">${esc(q)}</button>`).join('')}</div>`;
+  ].map(q=>`<button class="ai-chip" onclick="aiAsk('${jsAttr(q)}')">${esc(q)}</button>`).join('')}</div>`;
   // Show what actually answered in this conversation, not what we would try
   // first - with an alias at the head, the aspirational badge would mislead.
   const _lastMdl=(list.slice().reverse().find(x=>x.r==='m'&&x.mdl)||{}).mdl;
@@ -11555,12 +12164,11 @@ function renderProjAI(){
       <div class="clabel" style="margin:0">AI Analyst<span class="ai-badge">${esc(_aiModelLabel(model))}</span></div>
       <div style="display:flex;gap:6px">
         <button class="btn btn-g btn-sm" onclick="aiNewChat()" title="Start a new conversation" ${_aiBusy?'disabled':''}>＋ New</button>
-        <button class="btn btn-g btn-sm" onclick="goToApiKeys()" title="Manage API keys">Keys…</button>
       </div>
     </div>
     ${chatBar}
-    <div class="csub" style="margin:8px 0">Grounded in your full history — expenses, income, transfers, balances, loans, debtors, investments.</div>
-    <div class="ai-log" id="ai-log">${msgs||`<div class="empty" style="padding:16px 0"><div class="empty-i">✦</div>Ask anything about your money.<br>Your entire history is the context.</div>`}${retryBtn}${_aiBusy?'<div class="ai-msg ai-m ai-typing"><span></span><span></span><span></span></div>':''}</div>
+    <div class="csub" style="margin:8px 0">Answers from your monthly totals, plus the individual entries for the months you ask about.</div>
+    <div class="ai-log" id="ai-log">${msgs||`<div class="empty" style="padding:16px 0"><div class="empty-i">✦</div>Ask anything about your money.<br>Name a month for detail, e.g. “What did I spend on food in March?”</div>`}${retryBtn}${_aiBusy?'<div class="ai-msg ai-m ai-typing"><span></span><span></span><span></span></div>':''}</div>
     ${chips}
     <div class="ai-inrow">
       <textarea class="ifield" id="ai-input" rows="1" placeholder="Ask about your finances…" style="flex:1;font-size:0.76rem" ${_aiBusy?'disabled':''} onkeydown="aiInputKey(event)" oninput="aiGrowInput(this)"></textarea>
@@ -11584,10 +12192,10 @@ function aiSelectChat(id){
   if(id==='__new__'){aiNewChat();return;}
   _aiNewMode=false;_aiSetActive(id);renderProjAI();
 }
-function aiRenameChat(){
+async function aiRenameChat(){
   if(_aiBusy)return;
   const c=_aiResolveActive();if(!c){toast('No conversation to rename');return;}
-  const v=prompt('Rename conversation',c.title||'');
+  const v=await askPrompt('Rename conversation',c.title||'');
   if(v===null)return;
   const t=String(v).trim().replace(/\s+/g,' ');
   if(!t)return;
@@ -11596,9 +12204,9 @@ function aiRenameChat(){
   _aiSaveChatDoc(c);
   haptic([8]);renderProjAI();
 }
-function aiDeleteChat(){
+async function aiDeleteChat(){
   const c=_aiResolveActive();if(!c){toast('No conversation to delete');return;}
-  if(!confirm('Delete “'+(c.title||'this conversation')+'” on all your devices?'))return;
+  if(!await askSheet('Delete “'+(c.title||'this conversation')+'” on all your devices?'))return;
   const chats=_aiChats();const i=chats.findIndex(x=>x.id===c.id);if(i>=0)chats.splice(i,1);
   _aiSaveCache();
   if(db)db.collection('aiChats').doc(c.id).delete().catch(e=>console.warn('AI chat delete failed',e));
@@ -11663,7 +12271,9 @@ async function aiAsk(text){
 async function _aiRun(cid){
   _aiBusy=true;renderProjAI();
   try{
-    const ctx=await _aiBuildContext();
+    const cur0=_chatById(cid);
+    const lastQ=cur0?(cur0.msgs.filter(m=>m.r==='u').slice(-2).map(m=>m.t).join(' ')):'';
+    const ctx=await _aiBuildContext(false,lastQ);
     const cur=_chatById(cid);if(!cur)throw new Error('This conversation was deleted');
     // Send the recent turns (minus any error bubbles) so follow-ups have memory
     const contents=cur.msgs.filter(m=>m.r!=='e').slice(-20).map(m=>({role:m.r==='u'?'user':'model',parts:[{text:m.t}]}));
@@ -11710,7 +12320,8 @@ async function aiRetry(){
 async function _aiFetch(body,opts){
   opts=opts||{};
   const perReq=opts.timeout||45000,until=Date.now()+(opts.deadline||90000);
-  if(!_aiKey())throw new Error('No API key saved — open Keys… settings');
+  if(!aiEnabled())throw new Error('AI is off. Turn it on in Settings to use it.');
+  if(!_aiKey())throw new Error('No API key saved. Add one in Settings → General → Advanced.');
   // A user's own key goes straight to Google. Everyone else goes through the
   // AI service; the legacy shared key is used directly only while the service
   // is unreachable.
@@ -11754,11 +12365,11 @@ async function _aiFetch(body,opts){
         // The service's own refusals (daily limit, sign-in expired) end the
         // attempt: another model won't change the answer.
         if(res.headers.get('x-apowo-refusal'))throw new Error(msg||'AI is unavailable right now.');
-        if(res.status===400||res.status===401||res.status===403)throw new Error("kwapo's AI service couldn't answer"+(msg?': '+msg:'')+'. Try again later, or add your own Gemini key under Keys….');
+        if(res.status===400||res.status===401||res.status===403)throw new Error("kwapo's AI service couldn't answer"+(msg?': '+msg:'')+'. Try again later, or add your own Gemini key in Settings → General → Advanced.');
       }
       if(res.status===400||res.status===401||res.status===403){
         const j=await res.json().catch(()=>({}));
-        throw new Error('Gemini rejected the API key'+(j.error&&j.error.message?': '+j.error.message:'')+'. Tap Keys… to switch or fix it.');
+        throw new Error('Gemini rejected the API key'+(j.error&&j.error.message?': '+j.error.message:'')+'. Fix it in Settings → General → Advanced.');
       }
       if(res.status===429){
         const j=await res.json().catch(()=>({}));
@@ -11799,13 +12410,46 @@ async function _aiFetch(body,opts){
 // Builds the grounding context: every Firestore collection compacted into
 // pipe-delimited/JSON sections. Cached for 10 minutes so a chat session
 // doesn't re-download the database on every question.
-async function _aiBuildContext(force){
-  if(_aiCtx&&!force&&Date.now()-_aiCtxAt<10*60*1000)return _aiCtx;
+// v4.12 (S6): the raw records are cached for 10 minutes, and each question
+// gets its own context: a one-line total for every month, plus the individual
+// records only for the months the question is about (the last 3 when it names
+// none). Far less leaves the device than the whole history every time.
+let _aiRaw=null,_aiRawAt=0;
+async function _aiLoadRaw(force){
+  if(_aiRaw&&!force&&Date.now()-_aiRawAt<10*60*1000)return _aiRaw;
   if(!db)throw new Error('AI needs a connection to load your data — try again once synced');
   const grab=async col=>{try{const s=await db.collection(col).get();return s.docs.map(d=>({id:d.id,...d.data()}));}catch(e){console.warn('AI ctx fetch failed:',col,e);return[];}};
   const [tx,inc,xfr,cashB,invB,loans,debs,hist,budgets]=await Promise.all(
     ['transactions','income','transfers','cashBalances','investments','loans','debtors','historicalSummary','budgets'].map(grab));
   if(!tx.length&&!inc.length&&!hist.length)throw new Error('Could not load your data — check your connection and retry');
+  _aiRaw={tx,inc,xfr,cashB,invB,loans,debs,hist,budgets};_aiRawAt=Date.now();
+  return _aiRaw;
+}
+// Which months a question needs in detail: a Set of 'YYYY-MM'.
+function _aiMonthsFor(q){
+  const n=appNow(),cy=n.getFullYear(),cm=n.getMonth()+1,out=new Set();
+  const add=(y,m)=>{while(m<1){m+=12;y--;}while(m>12){m-=12;y++;}out.add(fxKey(m,y));};
+  const back=k=>{for(let i=0;i<k;i++)add(cy,cm-i);};
+  const s=String(q||'').toLowerCase();
+  const NAMES=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  const yr=(s.match(/\b(20\d\d)\b/g)||[]).map(Number);
+  NAMES.forEach((nm,i)=>{if(new RegExp('\\b'+nm+'[a-z]*\\b').test(s)){
+    if(yr.length)yr.forEach(y=>add(y,i+1));else add(i+1>cm?cy-1:cy,i+1);}});
+  if(!out.size&&yr.length)yr.forEach(y=>{for(let m=1;m<=12;m++)if(y<cy||m<=cm)add(y,m);});
+  if(/\bthis month\b|\bso far\b|\bon track\b/.test(s))add(cy,cm);
+  if(/\blast month\b|\bprevious month\b/.test(s))add(cy,cm-1);
+  const lastN=s.match(/\b(?:last|past|previous)\s+(\d{1,2})\s+months?\b/);if(lastN)back(Math.min(24,+lastN[1]));
+  if(/\b(?:last|past)\s+(?:six|6)\s+months?\b|\bhalf[- ]year\b|\btrend|\bdeep[- ]dive\b|\breport\b/.test(s))back(6);
+  if(/\bthis year\b|\bytd\b|\byear to date\b/.test(s))for(let m=1;m<=cm;m++)add(cy,m);
+  if(/\blast year\b/.test(s))for(let m=1;m<=12;m++)add(cy-1,m);
+  if(/\bquarter\b/.test(s))back(3);
+  if(!out.size)back(3);
+  return out;
+}
+async function _aiBuildContext(force,question){
+  const {tx,inc,xfr,cashB,invB,loans,debs,hist,budgets}=await _aiLoadRaw(force);
+  const want=_aiMonthsFor(question);
+  const inM=o=>want.has(String(o.date||'').slice(0,7));
   // Drop ids and Firestore timestamp objects; they add tokens, not signal
   const strip=o=>{const r={};for(const k in o){const v=o[k];if(k==='id'||k==='createdAt'||k==='updatedAt')continue;if(v&&typeof v==='object'&&typeof v.seconds==='number')continue;r[k]=v;}return r;};
   const byDate=(a,b)=>String(a.date||'').localeCompare(String(b.date||''));
@@ -11813,12 +12457,21 @@ async function _aiBuildContext(force){
   const byYm=(a,b)=>ym(a).localeCompare(ym(b));
   const num=v=>Math.round(Number(v)||0);
   const sect=[];
+  // Every month as one line: spending by category, income, net.
+  const mon={};
+  const mk=k=>mon[k]||(mon[k]={spend:0,inc:0,cats:{}});
+  tx.forEach(t=>{const k=String(t.date||'').slice(0,7);if(!k)return;const v=num(t.amtNGN||t.amount);const r=mk(k);r.spend+=v;r.cats[t.category||'Other']=(r.cats[t.category||'Other']||0)+v;});
+  inc.forEach(t=>{const k=String(t.date||'').slice(0,7);if(!k)return;mk(k).inc+=num(t.amtNGN||t.amount);});
+  sect.push('MONTHLY TOTALS — every month with records (month|spent_NGN|income_NGN|net_NGN|spending by category):\n'
+    +Object.keys(mon).sort().map(k=>{const r=mon[k];return [k,r.spend,r.inc,r.inc-r.spend,Object.entries(r.cats).sort((a,b)=>b[1]-a[1]).map(([c,v])=>c+' '+v).join(', ')].join('|');}).join('\n'));
+  const detail=[...want].sort();
+  sect.push(`INDIVIDUAL RECORDS below cover only these months: ${detail.join(', ')}. For other months use MONTHLY TOTALS; if a question needs single entries from another month, say which month to ask about.`);
   sect.push('EXPENSES (date|category|payee|bank|amount_NGN|notes):\n'
-    +tx.slice().sort(byDate).map(t=>[t.date,t.category,t.payee,t.bank,num(t.amtNGN||t.amount),(t.notes||'').replace(/[|\n]/g,' ').slice(0,48)].join('|')).join('\n'));
+    +tx.filter(inM).sort(byDate).map(t=>[t.date,t.category,t.payee,t.bank,num(t.amtNGN||t.amount),(t.notes||'').replace(/[|\n]/g,' ').slice(0,48)].join('|')).join('\n'));
   sect.push('INCOME (date|category|bank|amount_NGN|notes):\n'
-    +inc.slice().sort(byDate).map(t=>[t.date,t.category||'Income',t.bank,num(t.amtNGN||t.amount),(t.notes||'').replace(/[|\n]/g,' ').slice(0,48)].join('|')).join('\n'));
+    +inc.filter(inM).sort(byDate).map(t=>[t.date,t.category||'Income',t.bank,num(t.amtNGN||t.amount),(t.notes||'').replace(/[|\n]/g,' ').slice(0,48)].join('|')).join('\n'));
   sect.push('TRANSFERS between own accounts — not income or spending (date|from|to|amount_from_side|amount_to_side):\n'
-    +xfr.slice().sort(byDate).map(t=>[t.date,t.from,t.to,num(t.amount),num(t.toAmt!=null?t.toAmt:t.amount)].join('|')).join('\n'));
+    +xfr.filter(inM).sort(byDate).map(t=>[t.date,t.from,t.to,num(t.amount),num(t.toAmt!=null?t.toAmt:t.amount)].join('|')).join('\n'));
   const usdAccts=getCashAccounts().filter(isUSDCashAccount);
   const usdNote=usdAccts.length?`${usdAccts.map(a=>'"'+a+'"').join(', ')} ${usdAccts.length>1?'are':'is'} in US dollars; every other account is in NGN`:'all accounts are in NGN';
   sect.push(`MONTH-END ACCOUNT BALANCES (one JSON per month; keys are account names; ${usdNote}):\n`
@@ -11855,12 +12508,10 @@ Rules:
   No comments, no trailing commas, no ₦ signs and no thousands separators inside the JSON — plain numbers. Every series' data length must equal labels length. Max 24 labels, max 3 series; doughnut takes exactly one series. Never set colours or styling; the app themes the chart.
 - The written answer must stand on its own. A chart supplements it — never say "see the chart below" instead of giving the numbers.
 
-THE USER'S COMPLETE FINANCIAL DATA:
+THE USER'S FINANCIAL DATA:
 
 `;
-  _aiCtx=head+sect.join('\n\n');
-  _aiCtxAt=Date.now();
-  return _aiCtx;
+  return head+sect.join('\n\n');
 }
 
 // Minimal markdown → HTML for AI replies: headings, bold/italic/code,

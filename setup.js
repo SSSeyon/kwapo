@@ -36,17 +36,17 @@ const LOGO_CATALOG={
     {name:'USD Cash',file:'',icon:'💵',usd:true},
   ],
   platform:[
-    {name:'PiggyVest',file:'Piggy.png',currency:'NGN',color:'#c8f542'},
-    {name:'Cowrywise',file:'Cowrywise.png',currency:'NGN',color:'#0066f5'},
-    {name:'Risevest',file:'Risevest.jpg',currency:'USD',color:'#f5c842'},
-    {name:'Bamboo',file:'Bamboo.png',currency:'USD',color:'#ff5c9f'},
-    {name:'Trove',file:'Trove.png',currency:'USD',color:'#ff9f5c'},
-    {name:'Chaka',file:'Chaka.png',currency:'USD',color:'#7b61ff'},
-    {name:'Kuda Save',file:'Kuda.png',currency:'NGN',color:'#40196d'},
-    {name:'Renmoney Savings',file:'Renmoney.png',currency:'NGN',color:'#4a8aee'},
-    {name:'ARM',file:'ARM.jpg',currency:'NGN',color:'#1d4f91'},
-    {name:'Stanbic IBTC Asset Management',file:'Stanbic.png',currency:'NGN',color:'#0033a1'},
-    {name:'Meristem',file:'Meristem.png',currency:'NGN',color:'#00843d'},
+    {name:'PiggyVest',file:'Piggy.png',currency:'NGN',color:'#c8f542',type:'fixed_income'},
+    {name:'Cowrywise',file:'Cowrywise.png',currency:'NGN',color:'#0066f5',type:'fixed_income'},
+    {name:'Risevest',file:'Risevest.jpg',currency:'USD',color:'#f5c842',type:'equity'},
+    {name:'Bamboo',file:'Bamboo.png',currency:'USD',color:'#ff5c9f',type:'equity'},
+    {name:'Trove',file:'Trove.png',currency:'USD',color:'#ff9f5c',type:'equity'},
+    {name:'Chaka',file:'Chaka.png',currency:'USD',color:'#7b61ff',type:'equity'},
+    {name:'Kuda Save',file:'Kuda.png',currency:'NGN',color:'#40196d',type:'fixed_income'},
+    {name:'Renmoney Savings',file:'Renmoney.png',currency:'NGN',color:'#4a8aee',type:'fixed_income'},
+    {name:'ARM',file:'ARM.jpg',currency:'NGN',color:'#1d4f91',type:'fixed_income'},
+    {name:'Stanbic IBTC Asset Management',file:'Stanbic.png',currency:'NGN',color:'#0033a1',type:'fixed_income'},
+    {name:'Meristem',file:'Meristem.png',currency:'NGN',color:'#00843d',type:'equity'},
   ],
 };
 
@@ -67,6 +67,8 @@ function catalogLogo(kind,name){
 #acct-ov .su-steps{font-size:0.6875rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--text3);font-weight:700}
 #acct-ov .su-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--border)}
 #acct-ov .su-row .ifield{max-width:170px;margin-left:auto;font-family:var(--mono)}
+#acct-ov .su-row .num-wrap{max-width:170px;margin-left:auto}
+#acct-ov .su-row .num-wrap .ifield{max-width:none;margin-left:0}
 #acct-ov .su-other{border:1px dashed var(--border2);border-radius:var(--rsm);padding:12px;display:flex;flex-direction:column;gap:8px}
 `;
   const s=document.createElement('style');s.textContent=css;document.head.appendChild(s);
@@ -143,7 +145,10 @@ async function suAddOther(kind){
   const colors=['#14b8a6','#6366f1','#f59e0b','#ef4444','#0ea5e9','#a855f7','#22c55e'];
   const e={name,file:'',logo,custom:true,usd:cur==='USD',currency:cur,color:colors[(SU.custom[kind].length)%colors.length]};
   SU.custom[kind].push(e);_suSel(kind).set(name,e);
+  // Re-render without jumping back to the top of the list.
+  const ov=document.getElementById('acct-ov'),top=ov?ov.scrollTop:0;
   SU.render();
+  if(ov){ov.scrollTop=top;const t=ov.querySelector(`.su-tile[data-n="${CSS.escape(name)}"]`);if(t)t.scrollIntoView({block:'nearest'});}
 }
 
 // Commit selections to the user's settings.
@@ -158,17 +163,24 @@ function _suCommit(){
   if(SU.plats.size){
     const plats=getPlatforms().slice();
     SU.plats.forEach(e=>{
-      const key=e.name.replace(/\s+/g,'_').replace(/[^a-zA-Z0-9_]/g,'')||('P'+Date.now());
+      const key=_suPlatKey(e);
       if(plats.some(p=>p.key===key)) return;
       plats.push({key,label:e.name,color:e.color||'#c8f542',currency:e.currency||'NGN',logo:e.logo||''});
+      // Savings apps earn interest; brokers hold shares (v4.12: was always equity).
+      if(typeof saveInvPlatformMeta==='function') saveInvPlatformMeta(key,{assetClass:e.type||'equity'});
     });
     savePlatforms(plats);PLATFORMS=plats;
   }
 }
+function _suPlatKey(e){return e.name.replace(/\s+/g,'_').replace(/[^a-zA-Z0-9_]/g,'')||('P'+Date.now());}
+const _suNum=i=>typeof numVal==='function'?numVal(i):parseFloat(String(i.value).replace(/[^0-9.\-]/g,''));
 async function _suSaveOpening(){
-  const vals={};
-  document.querySelectorAll('#acct-ov input[data-open]').forEach(i=>{const v=typeof numVal==='function'?numVal(i):parseFloat(String(i.value).replace(/[^0-9.\-]/g,''));if(v)vals[i.dataset.open]=v;});
-  if(!Object.keys(vals).length||!db) return;
+  const vals={},pvals={};
+  document.querySelectorAll('#acct-ov input[data-open]').forEach(i=>{const v=_suNum(i);if(v)vals[i.dataset.open]=v;});
+  document.querySelectorAll('#acct-ov input[data-open-plat]').forEach(i=>{const v=_suNum(i);if(v>0)pvals[i.dataset.openPlat]=v;});
+  if(!db) return;
+  for(const k in pvals){try{await setPlatformOpening(k,pvals[k]);}catch(e){console.warn('opening investment failed',e);}}
+  if(!Object.keys(vals).length) return;
   const m=S.cashMonth||S.expMonth,y=S.cashYear||S.expYear;
   const cur={...(cGet(CK.cash(m,y))||{}),...vals};
   cSet(CK.cash(m,y),cur);S.cash=cur;
@@ -218,24 +230,30 @@ function _suRenderOnboard(){
       <button class="btn btn-p btn-full" onclick="SU.step=3;SU.render()">Next</button>
     `);return;
   }
-  const banks=[...SU.banks.values()];
+  const banks=[...SU.banks.values()],plats=[...SU.plats.values()];
+  const sym=c=>c==='USD'?'$ 0':c==='GBP'?'£ 0':'₦ 0';
   _acctShow(`${hdr}
     <div class="acct-back" onclick="SU.step=2;SU.render()">‹ Back</div>
     <h2>Opening balances</h2>
-    <div class="acct-sub">${banks.length?"How much is in each account today? Leave blank if you're not sure. You can change these any time on the Accounts page.":"You didn't pick any accounts. You can add them later on the Accounts page."}</div>
+    <div class="acct-sub">${banks.length||plats.length?"How much is in each one today? Leave blank if you're not sure. You can change these any time on the Accounts page.":"You didn't pick any accounts. You can add them later on the Accounts page."}</div>
     ${banks.map(e=>`<div class="su-row">${_suLogoHtml(e)}<div style="font-size:0.8rem">${_acctEsc(e.name)}</div><input class="ifield" inputmode="decimal" data-open="${_acctEsc(e.name)}" placeholder="${e.usd?'$ 0':'₦ 0'}"></div>`).join('')}
+    ${plats.length?`<div class="ilabel" style="margin-top:6px">Investments, in each app's own currency</div>`:''}
+    ${plats.map(e=>`<div class="su-row">${_suLogoHtml(e,true)}<div style="font-size:0.8rem">${_acctEsc(e.name)}</div><input class="ifield" inputmode="decimal" data-open-plat="${_acctEsc(_suPlatKey(e))}" placeholder="${sym(e.currency)}"></div>`).join('')}
     <div class="acct-err" id="acct-err"></div>
     <div class="acct-spacer"></div>
     <button class="btn btn-p btn-full" id="acct-go" onclick="suFinish()">Finish</button>
   `);
+  // Same "1,500,000" formatting as the expense form.
+  if(typeof initNumInputs==='function') setTimeout(()=>initNumInputs(document.getElementById('acct-ov')),30);
 }
 async function suFinish(){
   await _acctBusy('acct-go','Saving…',async()=>{
     _suCommit();
     await _suSaveOpening();
-    saveProfile({onboarded:true,createdAt:Date.now(),catsV:2});
+    saveProfile({onboarded:true,createdAt:Date.now(),catsV:2,firstMonth:(S.expYear||new Date().getFullYear())+'-'+String(S.expMonth||new Date().getMonth()+1).padStart(2,'0')});
     _suReset();acctClose();
     renderAll();
+    if(typeof requestPersistentStorage==='function') requestPersistentStorage();
     toast('All set. Add your first expense with the + button.');
   });
 }
