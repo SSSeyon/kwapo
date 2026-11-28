@@ -41,10 +41,10 @@
      The spreadsheet library, the Sankey plugin and Firebase (only for people who
      sign in) load on first use (_LIBS in app.js). -->
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
-<link rel="stylesheet" href="styles.css?v=4.12.2">
+<link rel="stylesheet" href="styles.css?v=4.13.0">
 </head>
 <body>
-<script src="boot.js?v=4.12.2"></script>
+<script src="boot.js?v=4.13.0"></script>
 <div id="ptr-indicator"><span class="ptr-arrow" id="ptr-arrow">↓</span><span class="ptr-label" id="ptr-label">Pull to refresh</span></div>
 <div id="sw-update-banner"><span id="sw-update-msg">A new version is available</span><button onclick="forceHardRefresh()">Update now</button><button class="sw-dismiss" onclick="this.parentElement.style.display='none'">Later</button></div>
 <div class="offl" id="offl">⚡ Offline — showing cached data</div>
@@ -100,22 +100,6 @@
   <div id="dash-review"></div>
   <!-- Smart alerts (predictive spend + recurring) -->
   <div id="dash-alerts"></div>
-  <!-- Upcoming recurring bills (shown only when something is due) -->
-  <div class="card" id="dash-recurring-card" style="display:none">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-      <div style="font-size:0.82rem;font-weight:700">Upcoming Bills</div>
-      <span class="sh-link" onclick="openRecurModal()" style="font-size:0.6875rem">Manage →</span>
-    </div>
-    <div id="dash-recurring-list"></div>
-  </div>
-  <!-- Goals (shown only when goals exist) -->
-  <div class="card" id="dash-goals-card" style="display:none">
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <div style="font-size:0.82rem;font-weight:700">Goals</div>
-      <span class="sh-link" onclick="openGoalModal()" style="font-size:0.6875rem">+ New</span>
-    </div>
-    <div id="dash-goals-list" style="margin-top:4px"></div>
-  </div>
   <!-- Period selector -->
   <div class="period-bar">
     <select class="period-sel" id="dash-year" aria-label="Year" onchange="dashPeriodChange()"></select>
@@ -129,6 +113,16 @@
   </div>
   <!-- REORDERABLE DASHBOARD CARDS -->
   <div id="dash-cards-container">
+    <div class="dash-card-wrap" data-card="bills">
+      <!-- Upcoming repeating bills (shown only when something is due) -->
+      <div class="card" id="dash-recurring-card" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+          <div style="font-size:0.82rem;font-weight:700">Upcoming Bills</div>
+          <span class="sh-link" onclick="openRecurModal()" style="font-size:0.6875rem">Manage →</span>
+        </div>
+        <div id="dash-recurring-list"></div>
+      </div>
+    </div>
     <div class="dash-card-wrap" data-card="networth">
       <div class="card nw-hero" style="cursor:pointer" onclick="drillDown('networth')">
         <div style="display:flex;justify-content:space-between;align-items:flex-start"><div class="clabel">Net Worth ›</div><span id="nw-eye"></span></div>
@@ -138,7 +132,6 @@
     </div>
     <div class="dash-card-wrap" data-card="stats">
       <div class="g2" id="dash-stats"></div>
-      <div id="dash-commentary" style="font-size:0.7rem;color:var(--text2);padding:6px 0 2px;line-height:1.5;min-height:0"></div>
     </div>
     <div class="dash-card-wrap" data-card="recent">
       <div class="card">
@@ -150,6 +143,15 @@
           </div>
         </div>
         <div id="dash-recent" style="margin-top:8px"></div>
+      </div>
+    </div>
+    <div class="dash-card-wrap" data-card="goals">
+      <div class="card" id="dash-goals-card" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="font-size:0.82rem;font-weight:700">Goals</div>
+          <span class="sh-link" onclick="openGoalModal()" style="font-size:0.6875rem">+ New</span>
+        </div>
+        <div id="dash-goals-list" style="margin-top:4px"></div>
       </div>
     </div>
     <div class="dash-card-wrap" data-card="calendar">
@@ -218,41 +220,6 @@
         </div>
       </div>
     </div>
-    <div class="dash-card-wrap" data-card="cash">
-      <div class="card" id="dash-cash-card">
-        <div class="collapsible-hdr open" id="dash-cash-hdr" onclick="toggleCollapsible('dash-cash-body','dash-cash-hdr')">
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:0.82rem;font-weight:700">Cash</span>
-            <span class="badge bb" id="dash-cash-badge"></span>
-            <span id="dash-cash-eye"></span>
-          </div>
-          <div style="display:flex;align-items:center;gap:20px">
-            <span class="sh-link" onclick="event.stopPropagation();navTo('accounts')" style="font-size:0.6875rem">Manage →</span>
-            <span class="chevron"><svg width="20" height="12" viewBox="0 0 20 12" fill="none"><polyline points="2,2 10,10 18,2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-        </div>
-        <div id="dash-cash-body" style="margin-top:10px"></div>
-      </div>
-    </div>
-    <div class="dash-card-wrap" data-card="investments">
-      <div class="card" id="dash-inv-card">
-        <div class="collapsible-hdr open" id="dash-inv-hdr" onclick="toggleCollapsible('dash-inv-body','dash-inv-hdr')">
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:0.82rem;font-weight:700">Investments</span>
-            <span class="badge bg" id="dash-inv-total"></span>
-            <span id="dash-inv-eye"></span>
-          </div>
-          <div style="display:flex;align-items:center;gap:20px">
-            <span class="sh-link" onclick="event.stopPropagation();navTo('accounts')" style="font-size:0.6875rem">Manage →</span>
-            <span class="chevron"><svg width="20" height="12" viewBox="0 0 20 12" fill="none"><polyline points="2,2 10,10 18,2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-        </div>
-        <div id="dash-inv-body" style="margin-top:10px">
-          <div id="dash-inv"></div>
-          <div class="abar" id="dash-abar"></div>
-        </div>
-      </div>
-    </div>
   </div>
 </div>
 
@@ -260,10 +227,7 @@
 <div class="pg" id="pg-expenses">
   <div class="pg-sticky">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-    <div class="pg-title" style="margin-bottom:0" id="exp-page-title">Expenses</div>
-    <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
-    </select>
+    <div class="pg-title" style="margin-bottom:0" id="exp-page-title">Money</div>
   </div>
   <div class="tabs" style="margin-bottom:8px">
     <button class="tab active" id="exp-tab-btn" onclick="switchExpTab('expenses',this)">Expenses</button>
@@ -282,8 +246,8 @@
       <button class="btn btn-g btn-sm" onclick="openFilterDrawer()" style="flex-shrink:0;padding:8px 12px">Filter ↑</button>
     </div>
     <div style="display:flex;gap:6px;margin-bottom:10px">
-      <button id="exp-sort-date-btn" class="btn btn-sm btn-p" style="font-size:0.6875rem;padding:4px 10px" onclick="setExpSort('date')">By date</button>
-      <button id="exp-sort-exp-btn" class="btn btn-sm btn-g" style="font-size:0.6875rem;padding:4px 10px" onclick="setExpSort('expense')">By expense</button>
+      <span style="font-size:0.6875rem;color:var(--text2);align-self:center">In each category:</span><button id="exp-sort-date-btn" class="btn btn-sm btn-p" style="font-size:0.6875rem;padding:4px 10px" onclick="setExpSort('date')">By date</button>
+      <button id="exp-sort-exp-btn" class="btn btn-sm btn-g" style="font-size:0.6875rem;padding:4px 10px" onclick="setExpSort('expense')">By item</button>
     </div>
     <div id="exp-list"></div>
   </div>
@@ -312,9 +276,6 @@
 <div class="pg" id="pg-accounts">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
     <div class="pg-title" style="margin-bottom:0">Accounts</div>
-    <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
-    </select>
   </div>
   <div class="pg-sticky">
   <div class="tabs">
@@ -331,10 +292,6 @@
     <div class="card" id="cash-summary"></div>
     <div class="card"><div class="clabel" style="margin-bottom:2px">Balance by Account</div><div class="csub" style="margin-bottom:8px">Tap an account to see its history, or ✎ to edit it.</div><div id="cash-breakdown"></div></div>
 
-    <div style="display:flex;gap:8px;margin-bottom:10px">
-      <button class="btn btn-g" style="flex:1" onclick="openExpModal('transfer')">⇄ Transfer</button>
-      <button class="btn btn-g" style="flex:1" onclick="openXfrHistory()">Transfer history</button>
-    </div>
     <button class="btn btn-g btn-full" style="margin-bottom:10px" onclick="suOpenPicker('bank')">+ Add accounts</button>
   </div>
 
@@ -409,9 +366,6 @@
   <div class="pg-sticky">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
     <div class="pg-title" style="margin-bottom:0">Settings</div>
-    <select class="period-sel cur-sync" onchange="setDisplayCurrency(this.value)" title="Show amounts in" style="font-size:0.68rem;padding:4px 8px">
-      <option value="NGN">₦ NGN</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option><option value="NATIVE">◈ Original</option>
-    </select>
   </div>
   <div class="tabs" style="margin-bottom:6px">
     <button class="tab active" onclick="settTab('data',this)">General</button>
@@ -814,9 +768,9 @@
   </div>
 </div>
 
-<script defer src="vault.js?v=4.12.2"></script>
-<script defer src="account.js?v=4.12.2"></script>
-<script defer src="setup.js?v=4.12.2"></script>
-<script defer src="app.js?v=4.12.2"></script>
+<script defer src="vault.js?v=4.13.0"></script>
+<script defer src="account.js?v=4.13.0"></script>
+<script defer src="setup.js?v=4.13.0"></script>
+<script defer src="app.js?v=4.13.0"></script>
 </body>
 </html>

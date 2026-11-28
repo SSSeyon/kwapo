@@ -1801,6 +1801,17 @@ function setSyncStatus(st){
   const map={syncing:{cls:'yellow',text:'Syncing'},synced:{cls:'green',text:'Synced'},offline:{cls:'red',text:'Offline'},error:{cls:'red',text:'Error'},local:{cls:'yellow',text:'This device'},legacy:{cls:'yellow',text:'Not syncing'},locked:{cls:'yellow',text:'Locked'}};
   const s=map[st]||map.offline;
   dot.classList.add(s.cls);lbl.textContent=s.text;
+  // Device-only: the header label is the one reminder (the full-width
+  // "Saved on this device only" strip said the same), so it opens sign-in.
+  const box=dot.parentElement;
+  if(box){
+    const loc=st==='local';
+    box.onclick=loc?()=>acctShowWhy():null;
+    box.style.cursor=loc?'pointer':'';
+    box.title=loc?'Saved on this device only. Tap to create an account and sync.':'';
+    if(loc){box.setAttribute('role','button');lbl.textContent='This device ›';}else box.removeAttribute('role');
+    if(loc)hideStaleBar();
+  }
   _updateOqBadge();
 }
 function _updateOqBadge(){
@@ -1810,7 +1821,8 @@ function _updateOqBadge(){
   el.style.display=n?'inline':'none';
 }
 function showStaleBar(){
-  if(!S.lastSync) return;
+  // Only an account syncs; on a device-only setup "syncing…" reads like an error.
+  if(!S.lastSync||DATA_MODE==='local') return;
   const d=new Date(S.lastSync),diff=Math.round((Date.now()-d)/60000);
   document.getElementById('stale-time').textContent=diff<60?`${diff}m ago`:d.toLocaleDateString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   document.getElementById('stale-bar').style.display='flex';
@@ -2001,7 +2013,6 @@ function _renderModeBar(){
   let el=document.getElementById('mode-bar');
   if(!el){el=document.createElement('div');el.id='mode-bar';const app=document.querySelector('.app');if(app)app.prepend(el);else return;}
   const msg={
-    local:['📱 Saved on this device only.','Sign in to sync','acctShowWhy()'],
     legacy:['kwapo now has private accounts.','Create yours to keep syncing','acctShowWhy(true)'],
     locked:['🔒 Enter your password to unlock your data on this device.','Unlock','acctShowUnlock()'],
   }[DATA_MODE];
@@ -3051,9 +3062,10 @@ function renderHomeInsight(){
   let hide='';try{hide=localStorage.getItem(INS_HIDE_LS)||'';}catch(e){}
   if(hide===todayStr()||S.dashMonth!==appNow().getMonth()+1||S.dashYear!==appNow().getFullYear()){el.innerHTML='';return;}
   let R=null;try{R=computeSmartInsights();}catch(e){console.warn('home insight',e);}
-  if(!R||!R.monthsUsed||!R.insights||!R.insights.length){el.innerHTML='';return;}
+  const ins=(R&&R.insights||[]).filter(x=>!x.quiet); // "normal rhythm" isn't news
+  if(!R||!R.monthsUsed||!ins.length){el.innerHTML='';return;}
   const order={danger:0,warn:1,info:2,good:3};
-  const a=[...R.insights].sort((x,y)=>(order[x.type]??2)-(order[y.type]??2))[0];
+  const a=[...ins].sort((x,y)=>(order[x.type]??2)-(order[y.type]??2))[0];
   el.innerHTML=`<div class="card ins-home i-${esc(a.type)}" onclick="openInsights()" aria-label="Insight: ${esc(a.title)}. Open Insights">
     <div class="ins-ic">${a.icon||'💡'}</div>
     <div style="flex:1;min-width:0"><div class="ins-t"><b>${esc(a.title)}</b></div><div class="ins-s">${esc(a.sub)}</div></div>
@@ -3163,25 +3175,6 @@ function renderDashboard(){
   const catSpend={};
   txns.forEach(t=>{catSpend[t.category]=(catSpend[t.category]||0)+txNGN(t);});
 
-  // MoM commentary sentence (catSpend now available)
-  (()=>{
-    const el=document.getElementById('dash-commentary');
-    if(!el) return;
-    if(!prevSpent){el.textContent='';return;}
-    const diff=spent-prevSpent;
-    const pct=Math.abs(Math.round((diff/prevSpent)*100));
-    if(pct<2){el.textContent='Spending is in line with last month.';return;}
-    const dir=diff>0?'higher':'lower';
-    const col=diff>0?'var(--red)':'var(--accent)';
-    const prevCatSpend={};
-    (cGet(CK.txns(prevM,prevY))||[]).forEach(t=>{prevCatSpend[t.category]=(prevCatSpend[t.category]||0)+txNGN(t);});
-    const catDiffs=Object.keys({...catSpend,...prevCatSpend}).map(c=>({c,d:(catSpend[c]||0)-(prevCatSpend[c]||0)}));
-    catDiffs.sort((a,b)=>Math.abs(b.d)-Math.abs(a.d));
-    const top=catDiffs[0];
-    const driver=top&&Math.abs(top.d)>5000?`, driven by ${top.d>0?'a rise in':'a drop in'} <strong>${top.c}</strong>`:'';
-    el.innerHTML=`Spending is <span style="color:${col};font-weight:600">${fmtCur(Math.abs(diff),cur,m,y)} (${pct}%) ${dir}</span> vs last month${driver}.`;
-  })();
-
   // Expense chart
   renderCatChart(catSpend,cur,m,y);
   // Cash Flow is the first chart tab, so draw it whenever it's the one showing.
@@ -3198,30 +3191,7 @@ function renderDashboard(){
   };
     document.getElementById('dash-cats').innerHTML=catRows.length?catRows.map(_catRowHtml).join(''):'<div class="empty"><div class="empty-i">↕</div>No expenses this month</div>';
 
-  // Cash (collapsible card)
-  const cashAccts=getCashAccounts();
-  const cashBadgeEl=document.getElementById('dash-cash-badge');
-  if(cashBadgeEl) cashBadgeEl.innerHTML=cashTotal?maskIf('dash-cash-list',fmtCur(cashTotal,cur,m,y)):'—';
-  const cashEyeEl=document.getElementById('dash-cash-eye');
-  if(cashEyeEl) cashEyeEl.innerHTML=eyeBtn('dash-cash-list','renderDashboard');
-  const cashBodyEl=document.getElementById('dash-cash-body');
-  if(cashBodyEl) cashBodyEl.innerHTML=cashAccts.map((b,i)=>{const val=cash[b]||0;const pct=cashTotal?Math.round((isUSDCashAccount(b)?val*(_fxR.USD||1650):val)/cashTotal*100):0;const dispVal=isUSDCashAccount(b)?(cur==='NATIVE'?'$'+val.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):fmtCur(val*(_fxR.USD||1650),cur,m,y)):fmtCur(val,cur,m,y);return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;${i<cashAccts.length-1?'border-bottom:1px solid var(--border)':''};cursor:pointer" onclick="drillDownAccount('${jsAttr(b)}')"><div style="display:flex;align-items:center;gap:8px">${bankLogoEl(b,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(b)}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono);margin-top:1px">${pct}% of total</div></div></div><div style="font-family:var(--mono);font-size:0.86rem;color:${val?'var(--blue)':'var(--text3)'};">${val?maskIf('dash-cash-list',dispVal):'—'}</div></div>`;}).join('');
-
-  // Investments (collapsible card) — always use migrateToSubs so legacy flat data is picked up
   PLATFORMS=getPlatforms();
-  const dashInvTotal=platformsFor(inv).reduce((s,p)=>s+invBalanceFor(p.key,m,y,inv),0);
-  document.getElementById('dash-inv-total').innerHTML=dashInvTotal?maskIf('dash-inv-list',fmtCur(dashInvTotal,cur==='NATIVE'?'NGN':cur,m,y)):'—';
-  const invEyeEl=document.getElementById('dash-inv-eye');
-  if(invEyeEl) invEyeEl.innerHTML=eyeBtn('dash-inv-list','renderDashboard');
-  document.getElementById('dash-inv').innerHTML=platformsFor(inv).map(p=>{
-    const val=invBalanceFor(p.key,m,y,inv);
-    const pct=dashInvTotal>0?((val/dashInvTotal)*100).toFixed(1):'0.0';
-    const dispVal=fmtPlatformVal(val,p.key,cur,m,y);
-    const badge=`<span style="font-size:0.6875rem;padding:1px 4px;border-radius:3px;background:var(--bg3);color:var(--text3);margin-left:4px">${p.currency}</span>`;
-    return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="drillDownInvPlatform('${jsAttr(p.key)}')"><div style="display:flex;align-items:center;gap:8px">${platformLogoEl(p.key,p.color,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(p.label)}${badge}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono)">${pct}%</div></div></div><div style="font-family:var(--mono);font-size:0.84rem;color:${val?p.color:'var(--text3)'};">${val?maskIf('dash-inv-list',dispVal):'—'}</div></div>`;
-  }).join('');
-  const active=platformsFor(inv).filter(p=>invBalanceFor(p.key,m,y,inv)>0);
-  document.getElementById('dash-abar').innerHTML=dashInvTotal&&active.length?active.map(p=>{const val=invBalanceFor(p.key,m,y,inv);return`<div style="flex:${val};background:${p.color};opacity:0.8"></div>`;}).join(''):'';
 
   // 6-Month Trend
   const recent=getHistory().slice(-6);
@@ -3350,6 +3320,8 @@ function renderDashCalendar(m, y, txns){
     byDate[key].push(tx);
   });
 
+  const dues=_recurDuesInMonth(m,y);
+
   // Calendar grid
   const firstDay=new Date(y, m-1, 1).getDay(); // 0=Sun
   const daysInMonth=new Date(y, m, 0).getDate();
@@ -3370,13 +3342,35 @@ function renderDashCalendar(m, y, txns){
     const expCount=dayTxns.filter(t=>t.type!=='inc').length;
     const incCount=dayTxns.filter(t=>t.type==='inc').length;
     const badge=hasTxns?`<sup class="dcal-badge${incCount&&!expCount?' dcal-badge-inc':expCount&&!incCount?' dcal-badge-exp':''}">${count}</sup>`:'';
-    cells+=`<div class="dcal-cell${isToday?' dcal-today':''}${hasTxns?' dcal-has':''}" aria-label="${d} ${MONTHS[m-1]}${hasTxns?', has entries':''}${isToday?', today':''}" ${hasTxns?`onclick="showDayTxns('${jsAttr(dateStr)}',event)"`:''}><span class="dcal-day">${d}${badge}</span></div>`;
+    // Upcoming repeating bills/income: a ring under the day (red if overdue).
+    const due=dues[dateStr]||[];
+    const late=due.length&&dateStr<todayStr;
+    const dueMark=due.length?`<span class="dcal-due-dot${late?' late':due.every(r=>r.type==='income')?' inc':''}"></span>`:'';
+    const tap=hasTxns||due.length;
+    cells+=`<div class="dcal-cell${isToday?' dcal-today':''}${hasTxns?' dcal-has':''}${due.length?' dcal-due':''}" aria-label="${d} ${MONTHS[m-1]}${hasTxns?', has entries':''}${due.length?`, ${due.length} due${late?', overdue':''}`:''}${isToday?', today':''}" ${tap?`onclick="showDayTxns('${jsAttr(dateStr)}',event)"`:''}><span class="dcal-day">${d}${badge}</span>${dueMark}</div>`;
   }
 
+  const anyDue=Object.keys(dues).length;
   el.innerHTML=`<div class="card" style="padding:12px 10px">
     <div class="sh" style="margin-bottom:10px"><div class="sh-title">📅 ${MONTH_NAMES[m-1]} ${y}</div></div>
     <div class="dcal-grid">${cells}</div>
+    ${anyDue?`<div class="dcal-key"><span class="dcal-due-dot"></span> Bill due <span class="dcal-due-dot inc"></span> Income due <span class="dcal-due-dot late"></span> Overdue</div>`:''}
   </div>`;
+}
+
+// Repeating items falling due in month m/y, by date: each item's nextRun and
+// the dates after it (an overdue nextRun shows on its own date). Past dates
+// that were already posted aren't included: the entries show for those.
+function _recurDuesInMonth(m,y){
+  const out={},start=_ymd(y,m,1),end=_ymd(y,m,new Date(y,m,0).getDate());
+  getRecurring().forEach(r=>{
+    let d=r.nextRun?String(r.nextRun).slice(0,10):'',n=0;
+    while(d&&d<=end&&n++<400){
+      if(d>=start)(out[d]=out[d]||[]).push(r);
+      const nx=nextRunDate(r.frequency,d,r.day);if(!nx||nx<=d)break;d=nx;
+    }
+  });
+  return out;
 }
 
 function showDayTxns(dateStr, evt){
@@ -3388,7 +3382,9 @@ function showDayTxns(dateStr, evt){
     const k=tx.date&&tx.date.length>=10?tx.date.slice(0,10):tx.date;
     return k===dateStr;
   });
-  if(!dayTxns.length) return;
+  const [dy,dm]=dateStr.split('-').map(Number);
+  const due=_recurDuesInMonth(dm,dy)[dateStr]||[];
+  if(!dayTxns.length&&!due.length) return;
 
   const d=new Date(dateStr);
   const label=d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
@@ -3404,10 +3400,19 @@ function showDayTxns(dateStr, evt){
     document.body.appendChild(pop);
   }
   document.getElementById('dcal-popup-title').textContent=label;
-  document.getElementById('dcal-popup-body').innerHTML='<div class="txlist">'+dayTxns.map(tx=>{
+  const today=todayStr();
+  const dueHtml=due.length?`<div class="clabel" style="margin:2px 0 6px">${dateStr<today?'Overdue':'Due'}</div><div class="txlist">`+due.map(r=>{
+    const isInc=r.type==='income';
+    // Only the next occurrence can be posted; later ones are just a preview.
+    const postable=!r.auto&&String(r.nextRun||'').slice(0,10)===dateStr;
+    const act=postable?`<button class="btn btn-p btn-sm" style="margin-left:8px" onclick="document.getElementById('dcal-popup').style.display='none';postRecurring('${jsAttr(r.id)}')">Post</button>`
+      :`<span class="txi-meta" style="margin-left:8px">${r.auto?'Posts itself':esc(r.frequency)}</span>`;
+    return`<div class="txi"><div><div class="txi-cat">${esc(r.payee)}</div><div class="txi-meta">${isInc?'Income':'Bill'}${r.bank?' · '+esc(r.bank):''}</div></div><div style="display:flex;align-items:center"><span class="badge ${isInc?'bg':'br'}">${isInc?'+':'-'}${isUSDCashAccount(r.bank)?'$'+r.amount:fC(r.amount)}</span>${act}</div></div>`;
+  }).join('')+'</div>':'';
+  document.getElementById('dcal-popup-body').innerHTML=dueHtml+(dayTxns.length&&due.length?'<div class="clabel" style="margin:12px 0 6px">Entries</div>':'')+(dayTxns.length?'<div class="txlist">':'')+dayTxns.map(tx=>{
     const isInc=tx.type==='inc';
     return`<div class="txi"><div><div class="txi-cat">${tx.category?catIco(tx.category)+'\u00a0'+esc(tx.category):esc(tx.payee)||'—'}</div><div class="txi-meta">${tx.payee?itemIco(tx.category,tx.payee)+esc(tx.payee):(esc(tx.notes)||'—')}</div></div><div class="${isInc?'txi-amt txi-inc':'txi-amt txi-exp'}">${isInc?'+':'−'}${fmtCur(txNGN(tx),cur,m,y)}${txFxNote(tx)}</div></div>`;
-  }).join('')+'</div>';
+  }).join('')+(dayTxns.length?'</div>':'');
   pop.style.display='flex';
 }
 
@@ -3845,13 +3850,24 @@ async function _pushDeviceNotifs(alerts){
 // DASHBOARD CARD REORDER
 // ══════════════════════════════════════════════════════════════════════════
 const DASH_CARD_LABELS = {
-  networth:'Net Worth', stats:'Stat Cards', recent:'Recent Transactions',
-  budget:'Spend vs Budget', charts:'Charts', cash:'Cash', investments:'Investments'
+  bills:'Upcoming Bills', networth:'Net Worth', stats:'Stat Cards', recent:'Recent Transactions', goals:'Goals',
+  calendar:'Calendar', budget:'Spend vs Budget', charts:'Charts'
 };
-const DEFAULT_CARD_ORDER = ['networth','stats','recent','budget','charts','cash','investments'];
+const DEFAULT_CARD_ORDER = ['bills','networth','stats','recent','goals','calendar','budget','charts'];
 
+// A saved order from an older version may lack newer cards (Goals joined in
+// v4.13) and still list removed ones (the Cash and Investments lists): drop
+// the gone, and slot each missing card in after the card it follows by default.
 function getDashOrder(){
-  return cGet('sw3_dash_order') || [...DEFAULT_CARD_ORDER];
+  const saved=cGet('sw3_dash_order');
+  if(!Array.isArray(saved)) return [...DEFAULT_CARD_ORDER];
+  const order=saved.filter(id=>DEFAULT_CARD_ORDER.includes(id));
+  DEFAULT_CARD_ORDER.forEach((id,i)=>{
+    if(order.includes(id)) return;
+    const prev=DEFAULT_CARD_ORDER.slice(0,i).reverse().find(p=>order.includes(p));
+    order.splice(prev?order.indexOf(prev)+1:0,0,id);
+  });
+  return order;
 }
 function saveDashOrder(order){ cSet('sw3_dash_order', order); }
 
@@ -3899,7 +3915,8 @@ function toggleDashEdit(){
     const cardId=wrap.dataset.card;
     const existingHandle=wrap.querySelector('.reorder-handle');
     if(_dashEditMode){
-      if(!existingHandle){
+      // A card that's hidden right now (no bills due) has nothing to grab.
+      if(!existingHandle&&wrap.offsetHeight>0){
         const handle=document.createElement('div');
         handle.className='reorder-handle';
         handle.innerHTML='⠿⠿';
@@ -4136,7 +4153,7 @@ function computeSmartInsights(){
     }
     // Positive / contextual reads → Analytics insights only (no alert noise).
     if(p.method==='episodic'&&p.spent>0&&p.typTotal>0&&p.spent<=p.typTotal*1.15&&p.count<=Math.ceil(p.typCount)){
-      out.insights.push({type:'info',icon,key,
+      out.insights.push({type:'info',icon,key,quiet:true,cat,
         title:`${cat}: normal rhythm`,
         sub:`${p.count} purchase${p.count===1?'':'s'} (${fC(p.spent)}) · typical month: ~${Math.round(p.typCount)} totalling ${fC(p.typTotal)}`,
         why:`${cat} isn't a daily expense for you — history shows ~${Math.round(p.typCount)} purchase${Math.round(p.typCount)===1?'':'s'}/month. Expect roughly ${fC(Math.max(0,p.typTotal-p.spent))} more this month if the pattern holds.`});
@@ -4356,13 +4373,6 @@ function renderDashFullYear(y,totalInc,totalExp,cur){
   document.getElementById('chart-btns').style.display='none';
   document.getElementById('dash-cats').innerHTML='<div class="csub" style="padding:8px 0">Category breakdown available for individual months</div>';
   const _ie=document.getElementById('dash-inc-exp');if(_ie)_ie.innerHTML=histYear.map(h=>`<div class="inc-row"><span class="pjlabel">${h.label}</span><div style="text-align:right"><div style="font-size:0.72rem;font-family:var(--mono);color:var(--accent)">${fmtCur(h.income,cur,h.month,y)}</div><div style="font-size:0.68rem;font-family:var(--mono);color:var(--red)">${fmtCur(h.expenses,cur,h.month,y)}</div></div></div>`).join('');
-  const _cb=document.getElementById('dash-cash-badge');
-  if(_cb)_cb.textContent=refCashTotal?fmtCur(refCashTotal,cur,refMonth,y):'—';
-  const _cbody=document.getElementById('dash-cash-body');
-  if(_cbody)_cbody.innerHTML=getCashAccounts().map(b=>{const v=refCash[b]||0;if(!v)return'';const disp=isUSDCashAccount(b)?'$'+v.toFixed(2):fmtCur(v,cur,refMonth,y);return`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)"><span style="font-size:0.72rem">${esc(b)}</span><span style="font-family:var(--mono);font-size:0.76rem;color:var(--blue)">${disp}</span></div>`;}).join('')||'<div class="csub">No cash data</div>';
-  document.getElementById('dash-inv-total').textContent=refInvTotal?fmtCur(refInvTotal,cur==='NATIVE'?'NGN':cur,refMonth,y):'—';
-  document.getElementById('dash-inv').innerHTML=platformsFor(refInv).filter(p=>invBalanceFor(p.key,refMonth,y,refInv)).map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)"><span style="font-size:0.72rem">${esc(p.label)}</span><span style="font-family:var(--mono);font-size:0.76rem;color:${p.color}">${fmtCur(invBalanceFor(p.key,refMonth,y,refInv),cur==='NATIVE'?'NGN':cur,refMonth,y)}</span></div>`).join('')||'<div class="csub">No investment data</div>';
-  document.getElementById('dash-abar').innerHTML='';
   if(S.trendChart) S.trendChart.destroy();
   const ctx=document.getElementById('trend-chart').getContext('2d');
   S.trendChart=new Chart(ctx,{type:'bar',data:{labels:histYear.map(d=>d.label),datasets:[{label:'Income',data:histYear.map(d=>d.income||0),backgroundColor:'rgba(96,165,250,0.4)',borderRadius:3,borderSkipped:false},{label:'Expenses',data:histYear.map(d=>d.expenses||0),backgroundColor:'rgba(20,184,166,0.75)',borderRadius:3,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#161b25',borderColor:'#252d3d',borderWidth:1,callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#7d8fa8',font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false}},barPercentage:0.72}});
@@ -4496,7 +4506,7 @@ function switchExpTab(tab, btn){
   document.getElementById('exp-pane').style.display=isExp?'block':'none';
   document.getElementById('inc-pane').style.display=isInc?'block':'none';
   const xp=document.getElementById('xfr-pane');if(xp)xp.style.display=isX?'block':'none';
-  document.getElementById('exp-page-title').textContent=isExp?'Expenses':isInc?'Income':'Transfers';
+  document.getElementById('exp-page-title').textContent='Money'; // the tab bar says which part
   document.querySelectorAll('#exp-tab-btn,#inc-tab-btn,#xfr-tab-btn').forEach(b=>b.classList.remove('active'));
   if(!btn)btn=document.getElementById(isExp?'exp-tab-btn':isInc?'inc-tab-btn':'xfr-tab-btn');
   if(btn)btn.classList.add('active');
@@ -7725,7 +7735,7 @@ function renderCashPage(){
   const live=_invIsLiveMonth(m,y);
   const _n=appNow(),_lastDay=_ymd(_n.getFullYear(),_n.getMonth()+1,_daysInMonth(_n.getMonth()+1,_n.getFullYear()));
   if(live)_intPrefetch();
-  document.getElementById('cash-summary').innerHTML=`<div class="clabel">Total Cash — ${MONTHS[m-1]} ${y}${eyeBtn('cash-page','renderCashPage')}</div><div class="cval">${total?maskIf('cash-page',fmtCur(Math.round(total),cur,m,y)):'—'}</div><div class="csub">${ACCTS.join(' · ')}</div>`;
+  document.getElementById('cash-summary').innerHTML=`<div class="clabel">Total Cash — ${MONTHS[m-1]} ${y}${eyeBtn('cash-page','renderCashPage')}</div><div class="cval">${total?maskIf('cash-page',fmtCur(Math.round(total),cur,m,y)):'—'}</div>`;
   document.getElementById('cash-breakdown').innerHTML=ACCTS.length?ACCTS.map((b,i)=>{
     const val=cash[b]||0,pct=total?Math.round((isUSDCashAccount(b)?val*(fxR.USD||1650):val)/total*100):0;
     const ci=intMeta[b];
@@ -7896,7 +7906,8 @@ function renderDebtors(){
   const _dlist=document.getElementById('debtor-list');
   if(!_dstats||!_dlist) return; // elements only exist when Debtors tab is active
   _dstats.innerHTML=`<div class="card card-sm" style="margin-bottom:0"><div class="clabel">Total Loaned${eyeBtn('deb-loaned','renderDebtors')}</div><div class="cval-sm">${maskIf('deb-loaned',fmtCur(totalLoaned,cur,m,y))}</div></div><div class="card card-sm" style="margin-bottom:0"><div class="clabel">Expected Back${eyeBtn('deb-owed','renderDebtors')}</div><div class="cval-sm" style="color:var(--red)">${maskIf('deb-owed',fmtCur(totalOwed,cur,m,y))}</div></div>`;
-  if(!dbs.length){_dlist.innerHTML='<div class="empty"><div class="empty-i">⊟</div>No debtors yet</div>';return;}
+  _dstats.style.display=dbs.length?'':'none'; // no ₦0 tiles above an empty list
+  if(!dbs.length){_dlist.innerHTML='<div class="empty"><div class="empty-i">⊟</div>No one owes you money.<div class="csub" style="margin-top:6px">Lent someone money? Tap <b>+ Add</b> to keep track of what comes back.</div></div>';return;}
   // Each record is one debt; several debts can share an obligor, so group by
   // name. A person with a single debt renders exactly as before.
   const order=[],byName={};
@@ -8472,8 +8483,9 @@ function renderLoans(){
       <div class="cval-sm" style="color:var(--red)">${maskIf('loan-out',fmtCur(totalOutstanding,cur,m,y))}</div>
     </div>`;
 
+  _lstats.style.display=loans.length?'':'none'; // no ₦0 tiles above an empty list
   if(!loans.length){
-    _llist.innerHTML='<div class="empty"><div class="empty-i">🏦</div>No loans recorded yet</div>';
+    _llist.innerHTML='<div class="empty"><div class="empty-i">🏦</div>No loans recorded.<div class="csub" style="margin-top:6px">Borrowed money? Tap <b>+ Add</b> to track what you still owe.</div></div>';
     return;
   }
 
@@ -8877,17 +8889,23 @@ function renderProjInsights(){
 
   // 2) Narrative insight cards
   const order={danger:0,warn:1,info:2,good:3};
-  const insights=[...R.insights].sort((a,b)=>(order[a.type]??2)-(order[b.type]??2)).slice(0,10);
-  if(insights.length){
+  // Cards only for what needs a look; categories on their usual rhythm share
+  // one line. The method is explained once (in the outlook card above), so
+  // each card's own reasoning sits behind "Why?".
+  const quiet=R.insights.filter(a=>a.quiet);
+  const insights=R.insights.filter(a=>!a.quiet).sort((a,b)=>(order[a.type]??2)-(order[b.type]??2)).slice(0,10);
+  if(insights.length||quiet.length){
     html+=`<div class="card"><div class="clabel">Insights</div>`+insights.map(a=>`
       <div class="ins-card i-${a.type}">
         <div class="ins-icon">${a.icon}</div>
         <div style="flex:1;min-width:0">
           <div class="ins-title">${esc(a.title)}</div>
           <div class="ins-sub">${esc(a.sub)}</div>
-          ${a.why?`<div class="ins-why">${a.why}</div>`:''}
+          ${a.why&&!String(a.key).startsWith('proj-total')?`<details class="ins-more"><summary>Why?</summary><div class="ins-why">${a.why}</div></details>`:''}
         </div>
-      </div>`).join('')+`</div>`;
+      </div>`).join('')
+      +(quiet.length?`<div class="ins-quiet">✓ ${quiet.length} categor${quiet.length===1?'y is':'ies are'} on their usual rhythm: ${quiet.map(a=>esc(a.cat)).join(', ')}.</div>`:'')
+      +`</div>`;
   }
 
   // 3) Category projection table — how each number was reached
@@ -8991,10 +9009,11 @@ function renderProjHistory(){
   if(!getHistory().length){el.innerHTML=`<div class="card"><div class="empty"><div class="empty-i">🗓</div>Your monthly totals appear here after your first month.</div></div>`;return;}
   el.innerHTML=`
     <div class="card">
-      <div style="display:grid;grid-template-columns:80px 1fr 1fr;gap:0;padding-bottom:7px;border-bottom:1px solid var(--border);margin-bottom:4px">
+      <div style="display:grid;grid-template-columns:${_HIST_COLS};gap:0 6px;padding-bottom:7px;border-bottom:1px solid var(--border);margin-bottom:4px">
         <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--text3)">Month</div>
         <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--accent);text-align:right;cursor:pointer" onclick="histSort('income')">Income ↕</div>
-        <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--red);text-align:right;cursor:pointer" onclick="histSort('expenses')">Expenses ↕</div>
+        <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--red);text-align:right;cursor:pointer" onclick="histSort('expenses')">Spent ↕</div>
+        <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--text2);text-align:right;cursor:pointer" onclick="histSort('net')">Net ↕</div>
       </div>
       <div id="hist-rows">${buildHistRows(_histByRecent())}</div>
     </div>`;
@@ -9007,18 +9026,23 @@ function buildHistRows(data){
   return data.map((d,i)=>{
     const rowKey=`${d.year}-${d.month}`;
     return`
-    <div style="display:grid;grid-template-columns:80px 1fr 1fr;gap:0;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer;align-items:center" onclick="expandHistRow('${jsAttr(rowKey)}',${d.year},${d.month})">
+    <div style="display:grid;grid-template-columns:${_HIST_COLS};gap:0 6px;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer;align-items:center" onclick="expandHistRow('${jsAttr(rowKey)}',${d.year},${d.month})">
       <div style="font-size:0.75rem;font-weight:600">${esc(d.label)}</div>
       <div style="font-family:var(--mono);font-size:0.71rem;color:var(--accent);text-align:right">${fmtCur(d.income,cur,d.month,d.year)}</div>
       <div style="font-family:var(--mono);font-size:0.71rem;color:var(--red);text-align:right">${fmtCur(d.expenses,cur,d.month,d.year)}</div>
+      <div style="font-family:var(--mono);font-size:0.71rem;font-weight:700;color:${_histNet(d)>=0?'var(--accent)':'var(--red)'};text-align:right">${_histNet(d)<0?'−':'+'}${fmtCur(Math.abs(_histNet(d)),cur,d.month,d.year)}</div>
     </div>
     <div id="hist-detail-${rowKey}" style="display:none;background:var(--bg2);border-radius:6px;padding:8px 10px;margin:2px 0 4px;font-size:0.68rem"></div>
   `}).join('');
 }
-let _histDir={income:1,expenses:1};
+// Net = what the month saved (+) or overspent (−).
+const _HIST_COLS='58px 1fr 1fr 1fr';
+function _histNet(d){return (d.income||0)-(d.expenses||0);}
+let _histDir={income:1,expenses:1,net:1};
 function histSort(col){
   _histDir[col]*=-1;
-  const sorted=[...getHistory()].sort((a,b)=>_histDir[col]*(b[col]-a[col]));
+  const v=(d)=>col==='net'?_histNet(d):(d[col]||0);
+  const sorted=[...getHistory()].sort((a,b)=>_histDir[col]*(v(b)-v(a)));
   const el=document.getElementById('hist-rows');
   if(el) el.innerHTML=buildHistRows(sorted);
 }
@@ -9261,7 +9285,7 @@ function renderSettGuide(){
         <li><b>Transfer.</b> Moves money between your own accounts: <b>Cash → Cash</b>, <b>Cash → Invest</b> or <b>Invest → Cash</b>. It isn't counted as spending.</li>
       </ul>
       <p>Set the date if it didn't happen today; it's filed under the right month and that month's balances are updated. Set <b>Repeats</b> (weekly, monthly…) for bills and income that repeat (rent, subscriptions, salary). Tick <b>Post it automatically</b> and it's recorded by itself on its date; otherwise it shows on Home under <b>Upcoming Bills</b> for you to post or skip.</p>
-      <p><b>To fix a mistake:</b> on the Expenses page, tap an entry (or ✎) to edit it, or tap × to delete it. Tap <b>Undo</b> within a few seconds if you deleted the wrong one.</p>`)}
+      <p><b>To fix a mistake:</b> on the Money page, tap an entry (or ✎) to edit it, or tap × to delete it. Tap <b>Undo</b> within a few seconds if you deleted the wrong one.</p>`)}
     ${sec('Home',`
       <ul>
         <li><b>Net Worth</b>: everything you have (cash + investments + money owed to you), minus loans if you choose. Tap it for the breakdown, and tap the 👁 to hide amounts when others can see your screen.</li>
@@ -9273,16 +9297,16 @@ function renderSettGuide(){
         <li>Tap <b>Rearrange</b> (top right) to reorder the cards.</li>
         <li>The 🔔 bell shows alerts, like a category on track to go over budget.</li>
       </ul>`)}
-    ${sec('Expenses page',`
+    ${sec('Money page',`
       <ul>
         <li>Tap a month in the strip at the top to switch months; the ends of the strip go to the year before or after.</li>
-        <li>The box filters the month you're on (use <b>Search</b> on Home for every month). <b>Filter</b> narrows to categories. Sort <b>By date</b> or <b>By expense</b>.</li>
+        <li>The box filters the month you're on (use <b>Search</b> on Home for every month). <b>Filter</b> narrows to categories. Inside each category, list entries <b>By date</b> or <b>By item</b>.</li>
         <li><b>Income</b> tab: everything you received that month.</li>
         <li><b>Transfers</b> tab: money moved between your own accounts that month. It isn't spending or income, so it's kept apart.</li>
       </ul>`)}
     ${sec('Accounts page',`
       <ul>
-        <li><b>Cash</b>: your bank and cash balances. Tap an account to see every movement in and out of it. <b>⇄ Transfer</b> moves money between your accounts or to and from investments; <b>Transfer history</b> lists (and can reverse) past transfers. <b>✎</b> beside an account edits just that account: correct its balance, set its interest rate and dates, change its logo or remove it. <b>+ Add accounts</b> adds more.</li>
+        <li><b>Cash</b>: your bank and cash balances. Tap an account to see every movement in and out of it. The round <b>+</b> on this tab moves money between your accounts or to and from investments; past transfers are on <b>Money → Transfers</b>, where you can also undo one. <b>✎</b> beside an account edits just that account: correct its balance, set its interest rate and dates, change its logo or remove it. <b>+ Add accounts</b> adds more.</li>
         <li><b>Investments</b>: balances on savings and investment platforms. You can record money going in, gains or losses, or cash out all or part of an investment back to a bank. <b>Trend</b> shows growth over time. Past months are read-only.</li>
         <li><b>Interest</b>: set a rate on an account (✎ beside it on the Cash page, or on the investment) and choose how it's added. <b>Every day (compounds)</b>, like Renmoney: the balance you see grows daily and you can spend all of it. <b>End of each month</b>, like Piggy: it shows as earned this month and joins the balance on the last day. Either way it's worked out on what the account actually held each day, and each month's interest is saved as one Interest Income entry (Expenses → Income, and in History). With a maturity date it builds until then; tap <b>Record</b> when it's paid (you can enter your statement's figure).</li>
         <li><b>Owed to me</b>: money people owe you. Add a person and record repayments as they come in.</li>
@@ -9335,6 +9359,7 @@ function renderSettBudget(){
         ?`${monName} has its own budget, so changes to your standard budget don't affect it. <span class="sh-link" style="font-size:0.6875rem" onclick="resetMonthBudget()">Use the standard budget for ${MONTHS[S.expMonth-1]}</span>`
         :`Applies to every month. To budget one month differently, change the amounts and tap "Only ${MS[S.expMonth-1]} ${S.expYear}".`}</div>
     </div>
+    <div style="display:flex;align-items:flex-end;gap:8px;padding:10px 0 4px;font-size:0.6875rem;color:var(--text3);border-bottom:1px solid var(--border)"><span style="flex:1">Category</span><span style="text-align:right">Spent in ${MS[prevM-1]}<br>(tap ↩ to copy)</span><span style="width:100px;flex-shrink:0;text-align:right">Budget</span></div>
     ${getAllCats().map(c=>{const k=ck(c);const prevSpend=prevCatSpend[c]||0;return`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)"><span style="flex:1;font-size:0.72rem;color:var(--text2)">${catIco(c)} ${esc(c)}</span>${prevSpend?`<span style="font-size:0.6875rem;color:var(--text3);font-family:var(--mono);cursor:pointer;white-space:nowrap" onclick="_setBudgetInput('${jsAttr(k)}',${Math.round(prevSpend)});updateBudgetTotal()" title="Copy last month actual">↩${fN(prevSpend).replace('₦','')}</span>`:'<span style="width:32px"></span>'}<input class="ifield" type="text" id="b-${k}" placeholder="0" value="${esc(S.budgets[k]||'')}" style="width:100px;flex-shrink:0;font-size:0.76rem;padding:5px 8px" oninput="updateBudgetTotal()"></div>`;}).join('')}
     <div style="display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--border);margin-bottom:12px;font-weight:700;font-size:0.84rem"><span>Total</span><span id="budget-total-display" style="font-family:var(--mono);color:var(--accent)">${_budgetTotalText(total)}</span></div>
     ${['USD','GBP'].includes(S.dashCurrency)?`<div style="font-size:0.6875rem;color:var(--text3);margin:-6px 0 12px">Budgets are entered in naira; the total is also shown in ${S.dashCurrency==='USD'?'dollars':'pounds'} at this month's rate.</div>`:''}
@@ -9388,7 +9413,9 @@ function renderSettBudget(){
         </div>
       </div>
     </div>
-    <div style="border-top:1px solid var(--border);padding-top:14px;margin-top:4px">
+    <details class="sett-more"${S._mergeOpen?' open':''} ontoggle="S._mergeOpen=this.open">
+    <summary>Merge categories or items ›</summary>
+    <div style="padding-top:10px">
       <div style="font-size:0.7rem;font-weight:700;color:var(--text2);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.06em">Merge Categories</div>
       <div class="csub" style="margin-bottom:10px">Reassign all transactions from one category into another, and combine their budgets across all months.</div>
       <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center;margin-bottom:8px">
@@ -9408,8 +9435,9 @@ function renderSettBudget(){
         <div style="font-size:1rem;color:var(--text3);padding-top:18px">→</div>
         <div><label class="ilabel">Into (kept)</label><select class="sfield" id="pmerge-into" style="font-size:0.75rem">${lopts}</select></div>
       </div>`;})()}
-      <button class="btn btn-d btn-full" onclick="mergePayeeLines()" style="font-size:0.76rem">Merge Lines</button>
-    </div>`;
+      <button class="btn btn-d btn-full" onclick="mergePayeeLines()" style="font-size:0.76rem">Merge Items</button>
+    </div>
+    </details>`;
   setTimeout(()=>{initNumInputs(document.getElementById('sett-budget'));
     const pi=document.getElementById('pmerge-into');if(pi&&pi.options.length>1)pi.selectedIndex=1;},0);
 }
@@ -9518,7 +9546,7 @@ async function commitEditCat(old){
     refresh();toast('Icon updated');return;
   }
   const lower=name.toLowerCase();
-  if(getAllCats().some(c=>c!==old&&c.toLowerCase()===lower)){toast(`"${name}" already exists. To combine them, use Merge Categories below.`);return;}
+  if(getAllCats().some(c=>c!==old&&c.toLowerCase()===lower)){toast(`"${name}" already exists. To combine them, use "Merge categories or items" below.`);return;}
   const used=await _catUseCount(old);
   if(!await askSheet(`Rename "${old}" to "${name}"?`+(used?` Its ${used} past expense${used===1?'':'s'} and repeating bills move with it.`:'')))return;
   setSyncStatus('syncing');
@@ -10392,7 +10420,7 @@ function renderSettData(){
     ${grp('Backup &amp; export')}
     <div class="exp-card" style="margin-top:10px">
       <div class="exp-card-sub" style="margin-bottom:10px">${DATA_MODE==='cloud'?'Your data is in your account. A backup file is an extra copy you keep yourself.':'Your data is saved only in this browser. Keep a backup file somewhere safe.'} ${last?`Last backup: ${fmtDate(last)}.`:'No backup yet on this device.'}</div>
-      <div style="display:flex;gap:6px"><button class="btn btn-p btn-sm" style="flex:1" onclick="exportFullBackup()">Download a backup</button><button class="btn btn-g btn-sm" style="flex:1" onclick="openExportTab()">Restore, CSV, Excel ›</button></div>
+      <button class="btn btn-g btn-sm btn-full" onclick="openExportTab()">Back up, restore or export ›</button>
     </div>
     ${grp('Help')}
     <div class="exp-card" style="margin-top:10px">
@@ -10402,7 +10430,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.12.2</div><div style="color:var(--text3);margin-top:4px">v4.12.2: The Edit button on Home is now called Rearrange.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.13.0</div><div style="color:var(--text3);margin-top:4px">v4.13.0: A tidier app: Goals and bills can be rearranged on Home, the calendar shows upcoming bills, Insights shows only what needs a look, History shows each month's net, and repeated items are gone.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, cash flow chart, exchange rates, balance audit</span></summary>
@@ -10474,7 +10502,7 @@ const TOURS={
     {el:'#e-bank',text:'Pick the account the money came from. Its balance goes down by this amount on its own.'},
     {el:'#e-date',text:'Check the <b>date</b>. It starts on today; change it if you spent the money another day.'},
     {el:'#e-save',tap:true,done:()=>!_modOn('exp-modal'),text:'Tap <b>Save</b>.'},
-    {text:'Saved! You\'ll find it on the <b>Expenses</b> page. Use the same <b>+</b> for income and for moving money between accounts: switch the type at the top of the form.'},
+    {text:'Saved! You\'ll find it on the <b>Money</b> page. Use the same <b>+</b> for income and for moving money between accounts: switch the type at the top of the form.'},
   ]},
   budget:{title:'Set a budget',steps:[
     {el:'.bn[data-pg="settings"]',tap:true,done:()=>_pgOn('settings'),text:'Tap <b>Settings</b> in the menu at the bottom.'},
@@ -11323,7 +11351,7 @@ function _renderCatPopup(cur, m, y){
     <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0 12px">
       <div style="font-family:var(--mono);font-size:0.88rem;color:var(--accent);font-weight:500">${fmtCur(total,cur,m,y)}<span style="font-size:0.6875rem;color:var(--text3);margin-left:6px">${_catPopupTxns.length} transaction${_catPopupTxns.length!==1?'s':''}</span></div>
       <div style="display:flex;gap:6px">
-        <button onclick="_catPopupSort='expense';_renderCatPopup()" class="btn btn-sm ${_catPopupSort==='expense'?'btn-p':'btn-g'}" style="font-size:0.6875rem;padding:4px 8px">By expense</button>
+        <button onclick="_catPopupSort='expense';_renderCatPopup()" class="btn btn-sm ${_catPopupSort==='expense'?'btn-p':'btn-g'}" style="font-size:0.6875rem;padding:4px 8px">By item</button>
         <button onclick="_catPopupSort='date';_renderCatPopup()" class="btn btn-sm ${_catPopupSort==='date'?'btn-p':'btn-g'}" style="font-size:0.6875rem;padding:4px 8px">By date</button>
       </div>
     </div>
@@ -11360,7 +11388,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.12.2';
+const APP_VERSION='v4.13.0';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});
@@ -11483,7 +11511,6 @@ function renderCashFlowProjection(containerEl){
   if(hist.length<2){containerEl.innerHTML='<div class="csub" style="padding:8px 0">Need more history for projection</div>';return;}
   const avgInc=hist.reduce((s,h)=>s+(h.income||0),0)/hist.length;
   const avgExp=hist.reduce((s,h)=>s+(h.expenses||0),0)/hist.length;
-  const nM=hist.length+'m'; // months actually averaged
   const cashNow=cashTotalNGN(S.cash);
   let monthlyInt=0;
   const intMeta=getCashInterestMeta();
@@ -11496,9 +11523,8 @@ function renderCashFlowProjection(containerEl){
   const breakEven=avgExp>avgInc+monthlyInt&&cashNow>0?Math.ceil(cashNow/(avgExp-avgInc-monthlyInt)):null;
   containerEl.innerHTML=`
     <div class="sh" style="margin-bottom:10px"><div class="sh-title">3-Month Cash Projection</div></div>
-    <div class="pjrow"><span class="pjlabel">Avg. monthly income (${nM})</span><span class="pjval" style="color:var(--accent)">${fC(Math.round(avgInc))}</span></div>
+    <div class="csub" style="margin-bottom:6px">Today's cash plus the average monthly net from your last ${hist.length} months.</div>
     ${monthlyInt>500?`<div class="pjrow"><span class="pjlabel">Est. monthly interest</span><span class="pjval" style="color:var(--gold)">+${fC(Math.round(monthlyInt))}</span></div>`:''}
-    <div class="pjrow"><span class="pjlabel">Avg. monthly spend (${nM})</span><span class="pjval" style="color:var(--red)">${fC(Math.round(avgExp))}</span></div>
     <div class="pjrow" style="font-weight:700;border-top:1px solid var(--border);padding-top:6px;margin-top:4px"><span>Monthly net</span><span class="pjval" style="color:${netPerMonth>=0?'var(--accent)':'var(--red)'}">${fC(Math.round(Math.abs(netPerMonth)))} ${netPerMonth>=0?'saved':'deficit'}</span></div>
     <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
       <div style="font-size:0.6875rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--text3);margin-bottom:6px">Projected Cash Balance</div>
