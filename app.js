@@ -3191,6 +3191,15 @@ function renderDashboard(){
   };
     document.getElementById('dash-cats').innerHTML=catRows.length?catRows.map(_catRowHtml).join(''):'<div class="empty"><div class="empty-i">↕</div>No expenses this month</div>';
 
+  // Cash (collapsible card)
+  const cashAccts=getCashAccounts();
+  const cashBadgeEl=document.getElementById('dash-cash-badge');
+  if(cashBadgeEl) cashBadgeEl.innerHTML=cashTotal?maskIf('dash-cash-list',fmtCur(cashTotal,cur,m,y)):'—';
+  const cashEyeEl=document.getElementById('dash-cash-eye');
+  if(cashEyeEl) cashEyeEl.innerHTML=eyeBtn('dash-cash-list','renderDashboard');
+  const cashBodyEl=document.getElementById('dash-cash-body');
+  if(cashBodyEl) cashBodyEl.innerHTML=cashAccts.length?cashAccts.map((b,i)=>{const val=cash[b]||0;const pct=cashTotal?Math.round((isUSDCashAccount(b)?val*(_fxR.USD||1650):val)/cashTotal*100):0;const dispVal=isUSDCashAccount(b)?(cur==='NATIVE'?'$'+val.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):fmtCur(val*(_fxR.USD||1650),cur,m,y)):fmtCur(val,cur,m,y);return`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;${i<cashAccts.length-1?'border-bottom:1px solid var(--border)':''};cursor:pointer" onclick="drillDownAccount('${jsAttr(b)}')"><div style="display:flex;align-items:center;gap:8px">${bankLogoEl(b,22)}<div><div style="font-size:0.78rem;font-weight:600">${esc(b)}</div><div style="font-size:0.6875rem;color:var(--text2);font-family:var(--mono);margin-top:1px">${pct}% of total</div></div></div><div style="font-family:var(--mono);font-size:0.86rem;color:${val?'var(--blue)':'var(--text3)'};">${val?maskIf('dash-cash-list',dispVal):'—'}</div></div>`;}).join(''):'<div class="csub">No cash accounts yet. <span class="sh-link" onclick="suOpenPicker(\'bank\')">Add one ›</span></div>';
+
   PLATFORMS=getPlatforms();
 
   // 6-Month Trend
@@ -3850,10 +3859,10 @@ async function _pushDeviceNotifs(alerts){
 // DASHBOARD CARD REORDER
 // ══════════════════════════════════════════════════════════════════════════
 const DASH_CARD_LABELS = {
-  bills:'Upcoming Bills', networth:'Net Worth', stats:'Stat Cards', recent:'Recent Transactions', goals:'Goals',
+  bills:'Upcoming Bills', networth:'Net Worth', cash:'Cash', stats:'Stat Cards', recent:'Recent Transactions', goals:'Goals',
   calendar:'Calendar', budget:'Spend vs Budget', charts:'Charts'
 };
-const DEFAULT_CARD_ORDER = ['bills','networth','stats','recent','goals','calendar','budget','charts'];
+const DEFAULT_CARD_ORDER = ['bills','networth','cash','stats','recent','goals','calendar','budget','charts'];
 
 // A saved order from an older version may lack newer cards (Goals joined in
 // v4.13) and still list removed ones (the Cash and Investments lists): drop
@@ -4373,6 +4382,10 @@ function renderDashFullYear(y,totalInc,totalExp,cur){
   document.getElementById('chart-btns').style.display='none';
   document.getElementById('dash-cats').innerHTML='<div class="csub" style="padding:8px 0">Category breakdown available for individual months</div>';
   const _ie=document.getElementById('dash-inc-exp');if(_ie)_ie.innerHTML=histYear.map(h=>`<div class="inc-row"><span class="pjlabel">${h.label}</span><div style="text-align:right"><div style="font-size:0.72rem;font-family:var(--mono);color:var(--accent)">${fmtCur(h.income,cur,h.month,y)}</div><div style="font-size:0.68rem;font-family:var(--mono);color:var(--red)">${fmtCur(h.expenses,cur,h.month,y)}</div></div></div>`).join('');
+  const _cb=document.getElementById('dash-cash-badge');
+  if(_cb)_cb.textContent=refCashTotal?fmtCur(refCashTotal,cur,refMonth,y):'—';
+  const _cbody=document.getElementById('dash-cash-body');
+  if(_cbody)_cbody.innerHTML=getCashAccounts().map(b=>{const v=refCash[b]||0;if(!v)return'';const disp=isUSDCashAccount(b)?'$'+v.toFixed(2):fmtCur(v,cur,refMonth,y);return`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)"><span style="font-size:0.72rem">${esc(b)}</span><span style="font-family:var(--mono);font-size:0.76rem;color:var(--blue)">${disp}</span></div>`;}).join('')||'<div class="csub">No cash data</div>';
   if(S.trendChart) S.trendChart.destroy();
   const ctx=document.getElementById('trend-chart').getContext('2d');
   S.trendChart=new Chart(ctx,{type:'bar',data:{labels:histYear.map(d=>d.label),datasets:[{label:'Income',data:histYear.map(d=>d.income||0),backgroundColor:'rgba(96,165,250,0.4)',borderRadius:3,borderSkipped:false},{label:'Expenses',data:histYear.map(d=>d.expenses||0),backgroundColor:'rgba(20,184,166,0.75)',borderRadius:3,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false},tooltip:{backgroundColor:'#161b25',borderColor:'#252d3d',borderWidth:1,callbacks:{label:c=>fmtChartNGN(c.parsed.y)}}},scales:{x:{grid:{display:false},ticks:{color:'#7d8fa8',font:{family:'Source Serif 4',size:9}},border:{display:false}},y:{display:false}},barPercentage:0.72}});
@@ -10430,7 +10443,7 @@ function renderSettData(){
         <button class="btn btn-g btn-sm" style="flex:1" onclick="openGuide()">Open the guide</button>
         <button class="btn btn-g btn-sm" style="flex:1" onclick="reportProblem()">Report a problem</button>
       </div>
-      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.13.0</div><div style="color:var(--text3);margin-top:4px">v4.13.0: A tidier app: Goals and bills can be rearranged on Home, the calendar shows upcoming bills, Insights shows only what needs a look, History shows each month's net, and repeated items are gone.</div></div>
+      <div style="font-size:0.6875rem;color:var(--text3);line-height:1.7;margin-top:10px"><div>Version: v4.13.1</div><div style="color:var(--text3);margin-top:4px">v4.13.1: The Cash card is back on Home, under Net Worth, with each account's balance.</div></div>
     </div>
     <details class="sett-adv" id="sett-adv"${_settAdvOpen?' open':''} ontoggle="_settAdvOpen=this.open">
       <summary>Advanced<span>AI keys, net worth, cash flow chart, exchange rates, balance audit</span></summary>
@@ -11388,7 +11401,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').cat
 
 
 // ── Version check against GitHub Pages ──
-const APP_VERSION='v4.13.0';
+const APP_VERSION='v4.13.1';
 async function checkForUpdate(){
   try{
     const res=await fetch(location.origin+location.pathname+'?_='+Date.now(),{cache:'no-store'});

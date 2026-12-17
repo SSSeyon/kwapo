@@ -41,10 +41,10 @@
      The spreadsheet library, the Sankey plugin and Firebase (only for people who
      sign in) load on first use (_LIBS in app.js). -->
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
-<link rel="stylesheet" href="styles.css?v=4.13.0">
+<link rel="stylesheet" href="styles.css?v=4.13.1">
 </head>
 <body>
-<script src="boot.js?v=4.13.0"></script>
+<script src="boot.js?v=4.13.1"></script>
 <div id="ptr-indicator"><span class="ptr-arrow" id="ptr-arrow">↓</span><span class="ptr-label" id="ptr-label">Pull to refresh</span></div>
 <div id="sw-update-banner"><span id="sw-update-msg">A new version is available</span><button onclick="forceHardRefresh()">Update now</button><button class="sw-dismiss" onclick="this.parentElement.style.display='none'">Later</button></div>
 <div class="offl" id="offl">⚡ Offline — showing cached data</div>
@@ -128,6 +128,22 @@
         <div style="display:flex;justify-content:space-between;align-items:flex-start"><div class="clabel">Net Worth ›</div><span id="nw-eye"></span></div>
         <div class="nw-big" id="dash-nw">—</div>
         <div class="csub" id="dash-nw-sub"></div>
+      </div>
+    </div>
+    <div class="dash-card-wrap" data-card="cash">
+      <div class="card" id="dash-cash-card">
+        <div class="collapsible-hdr open" id="dash-cash-hdr" onclick="toggleCollapsible('dash-cash-body','dash-cash-hdr')">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:0.82rem;font-weight:700">Cash</span>
+            <span class="badge bb" id="dash-cash-badge"></span>
+            <span id="dash-cash-eye"></span>
+          </div>
+          <div style="display:flex;align-items:center;gap:20px">
+            <span class="sh-link" onclick="event.stopPropagation();navTo('accounts')" style="font-size:0.6875rem">Manage →</span>
+            <span class="chevron"><svg width="20" height="12" viewBox="0 0 20 12" fill="none"><polyline points="2,2 10,10 18,2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+        </div>
+        <div id="dash-cash-body" style="margin-top:10px"></div>
       </div>
     </div>
     <div class="dash-card-wrap" data-card="stats">
@@ -768,9 +784,9 @@
   </div>
 </div>
 
-<script defer src="vault.js?v=4.13.0"></script>
-<script defer src="account.js?v=4.13.0"></script>
-<script defer src="setup.js?v=4.13.0"></script>
-<script defer src="app.js?v=4.13.0"></script>
+<script defer src="vault.js?v=4.13.1"></script>
+<script defer src="account.js?v=4.13.1"></script>
+<script defer src="setup.js?v=4.13.1"></script>
+<script defer src="app.js?v=4.13.1"></script>
 </body>
 </html>
